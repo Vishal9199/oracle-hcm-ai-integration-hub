@@ -1,0 +1,6 @@
+DVM_ID,MCP_LEAVE_TYPE,ORACLE_ABSENCE_TYPE,TRACKED_BALANCE
+1,Annual Leave,Annual Leave,Y
+2,Vacation,Annual Leave,Y
+3,Sick Leave,Sick Leave,Y
+4,Casual Leave,Casual Leave,Y
+5,Unpaid Leave,Unpaid Leave,N

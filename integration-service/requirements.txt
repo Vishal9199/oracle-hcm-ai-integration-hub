@@ -1,0 +1,16 @@
+# Enterprise Integration Service (OIC-style Orchestration + Real Oracle HCM Adapter)
+# fastapi: Exposes enterprise orchestration REST APIs and OpenAPI 3.0 specs (importable into OIC)
+fastapi>=0.115.0,<1.0.0
+# uvicorn: Native ASGI server
+uvicorn[standard]>=0.32.0,<1.0.0
+# pydantic: Canonical schema validation and transformation contracts
+pydantic>=2.9.0,<3.0.0
+# pydantic-settings: Typed .env configuration management for Oracle Fusion / OIC / Mock modes
+pydantic-settings>=2.6.0,<3.0.0
+# httpx: Async HTTP client for Oracle Fusion HCM REST APIs, OAuth token exchange, and retry handling
+httpx>=0.27.0,<1.0.0
+# PyJWT + cryptography: Optional RS256 JWT signing for real Oracle IDCS OAuth 2.0 JWT User Assertion flow
+PyJWT[crypto]>=2.9.0,<3.0.0
+# pytest / pytest-asyncio: Automated unit, orchestration, retry, and contract tests
+pytest>=8.3.0,<9.0.0
+pytest-asyncio>=0.24.0,<1.0.0

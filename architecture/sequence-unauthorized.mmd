@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    participant AI as AI Agent
+    participant MCP as MCP Server
+    participant INT as Integration Service
+    participant HCM as Oracle Fusion HCM / Mock
+
+    Note over AI,INT: Case A - Missing or expired token (Authentication failure)
+    AI->>MCP: get_employee_profile("100100") [no/expired token]
+    MCP->>INT: POST /integrations/employee-profile
+    INT-->>MCP: 401 INT-AUTH-001/004 (retryable=false)
+    MCP-->>AI: {error: true, httpStatus: 401}
+
+    Note over AI,INT: Case B - Valid token for 100100 requesting 100105 (Authorization failure)
+    AI->>MCP: get_employee_profile("100105") [token=employee 100100]
+    MCP->>INT: POST /integrations/employee-profile
+    INT->>INT: authorize_employee_access("100100", target="100105") -> DENIED
+    INT-->>MCP: 403 INT-AUTHZ-001 (HCM is never called!)
+    MCP-->>AI: {error: true, httpStatus: 403}

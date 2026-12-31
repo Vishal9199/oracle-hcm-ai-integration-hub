@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant AI as AI Agent
+    participant MCP as MCP Server
+    participant INT as Integration Service / OIC
+    participant HCM as Oracle Fusion HCM / Mock
+
+    U->>AI: "Apply 2 days annual leave from 2027-01-05 to 2027-01-06"
+    AI->>MCP: create_employee_absence(..., confirmed=false)
+    MCP->>INT: POST /integrations/leave-request (confirmed=false)
+    INT->>INT: Validate AuthZ, absence type, dates
+    INT->>HCM: GET worker, assignment (2027-01-05), absenceBalances
+    HCM-->>INT: Department=IT, Remaining=16 days
+    INT-->>MCP: 200 CONFIRMATION_REQUIRED + Idempotency-Key preview
+    MCP-->>AI: confirmation_required preview
+    AI-->>U: "Please confirm submitting 2 days Annual Leave (IT dept)?"
+    U->>AI: "Yes, confirm."
+    AI->>MCP: create_employee_absence(..., confirmed=true)
+    MCP->>INT: POST /integrations/leave-request (confirmed=true, Idempotency-Key)
+    INT->>HCM: POST /absences (Idempotency-Key: LEAVE-100100-20270105-20270106)
+    HCM-->>INT: 201 Created (PersonAbsenceEntryId)
+    INT-->>MCP: 201 SUBMITTED
+    MCP-->>AI: {status: "submitted", absence_id, department_at_leave_date: "IT"}
+    AI-->>U: "Leave submitted successfully!"

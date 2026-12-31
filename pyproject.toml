@@ -1,0 +1,12 @@
+[project]
+name = "oracle-hcm-ai-integration-hub"
+version = "1.0.0"
+description = "MCP-enabled Oracle Fusion HCM integration using OIC-style enterprise API orchestration (real Oracle adapter + optional offline mock, no Docker required)."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+addopts = "-v --tb=short"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]

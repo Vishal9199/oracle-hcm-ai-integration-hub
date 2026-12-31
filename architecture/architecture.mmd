@@ -1,0 +1,16 @@
+flowchart TB
+    User["AI User / Postman / SIT Runner"]
+    Client["AI Agent / MCP Client"]
+    MCP["MCP Server (:8003)<br/>Official FastMCP (stdio + /mcp)<br/>7 Business Tools + Semantic Mapping"]
+    INT["Integration Service (:8002)<br/>Local OIC-style Reference Layer<br/>(ORCHESTRATION_MODE=local)"]
+    OIC["Oracle Integration Cloud Gen 3<br/>REST Triggers & Orchestration<br/>(ORCHESTRATION_MODE=oic)"]
+    FUSION["Oracle Fusion Cloud HCM<br/>/hcmRestApi/resources/11.13.18.05/*<br/>(HCM_MODE=oracle)"]
+    MOCK["Offline Mock HCM API (:8001)<br/>SQLite · 120 Workers · Date-Effective<br/>(HCM_MODE=mock)"]
+
+    User --> Client
+    Client -->|"JSON-RPC (MCP Protocol)"| MCP
+    MCP -->|"ORCHESTRATION_MODE=local"| INT
+    MCP -.->|"ORCHESTRATION_MODE=oic"| OIC
+    INT -->|"HCM_MODE=oracle (OAuth2 JWT/CC)"| FUSION
+    INT -->|"HCM_MODE=mock (Offline SIT)"| MOCK
+    OIC -.->|"REST/HCM Adapter"| FUSION

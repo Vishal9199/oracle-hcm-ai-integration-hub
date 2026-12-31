@@ -1,0 +1,18 @@
+sequenceDiagram
+    autonumber
+    participant INT as Integration Service
+    participant HCM as Oracle Fusion HCM / Mock
+
+    INT->>HCM: GET /workers?q=PersonNumber='100100' (Attempt 1)
+    HCM-->>INT: 503 Service Unavailable (retryable=true)
+    INT->>INT: Exponential backoff (0.2s), log retryCount=1
+    INT->>HCM: GET /workers?q=PersonNumber='100100' (Attempt 2)
+    HCM-->>INT: 429 Too Many Requests (Retry-After)
+    INT->>INT: Backoff honoring Retry-After, log retryCount=2
+    INT->>HCM: GET /workers?q=PersonNumber='100100' (Attempt 3)
+    HCM-->>INT: 200 OK
+    Note over INT,HCM: For POST timeouts, NEVER blindly retry!
+    INT->>HCM: POST /absences (Idempotency-Key=K1)
+    HCM--xINT: Read Timeout
+    INT->>HCM: GET /absences?q=IdempotencyKey='K1' (Reconciliation)
+    HCM-->>INT: Existing record found (avoided duplicate!)

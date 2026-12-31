@@ -1,0 +1,569 @@
+{
+  "info": {
+    "name": "Oracle HCM AI Integration Hub (API + OIC + MCP)",
+    "description": "End-to-end Postman collection covering Mock/Oracle HCM REST APIs, OIC-style Integration Service, failure injection, RBAC, and MCP inspection endpoints. All scripts validate status, schema, correlationId, and workflow chaining.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "hcmBaseUrl", "value": "{{mockHcmUrl}}" },
+    { "key": "apiPrefix", "value": "/hcmRestApi/resources/11.13.18.05" }
+  ],
+  "item": [
+    {
+      "name": "01 - Authentication",
+      "item": [
+        {
+          "name": "Get Employee Demo Token (100100)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Token present', () => pm.expect(body.access_token).to.be.a('string').and.not.empty);",
+                  "pm.environment.set('userToken', body.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100100\"\n}" },
+            "url": "{{mockHcmUrl}}/mock/demo-token"
+          }
+        },
+        {
+          "name": "Get Manager Demo Token (100010)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.environment.set('managerToken', pm.response.json().access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100010\"\n}" },
+            "url": "{{mockHcmUrl}}/mock/demo-token"
+          }
+        },
+        {
+          "name": "Get HR Admin Demo Token (100001)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.environment.set('adminToken', pm.response.json().access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100001\"\n}" },
+            "url": "{{mockHcmUrl}}/mock/demo-token"
+          }
+        },
+        {
+          "name": "Negative - Missing Bearer Token (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test('Has normalized errorCode & correlationId', () => {",
+                  "  pm.expect(body.errorCode).to.be.a('string');",
+                  "  pm.expect(body.correlationId).to.be.a('string');",
+                  "  pm.expect(body.retryable).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/workers?limit=1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Workers",
+      "item": [
+        {
+          "name": "List Workers (Pagination Page 1 of 120)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Pagination metadata valid', () => {",
+                  "  pm.expect(body.count).to.eql(50);",
+                  "  pm.expect(body.hasMore).to.eql(true);",
+                  "  pm.expect(body.items).to.be.an('array').with.lengthOf(50);",
+                  "});",
+                  "pm.test('X-Correlation-Id header present', () => pm.response.to.have.header('X-Correlation-Id'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/workers?limit=50&offset=0"
+          }
+        },
+        {
+          "name": "Get Worker 100100 (Save personId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const item = pm.response.json().items[0];",
+                  "pm.test('Worker 100100 returned', () => {",
+                  "  pm.expect(item.PersonNumber).to.eql('100100');",
+                  "  pm.expect(item.DisplayName).to.be.a('string');",
+                  "});",
+                  "pm.environment.set('personId', item.PersonId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/workers?q=PersonNumber='100100'"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Assignments",
+      "item": [
+        {
+          "name": "Get Assignment Effective 2026-12-28 (Finance)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const asg = pm.response.json().items[0];",
+                  "pm.test('Department on 2026-12-28 is Finance', () => pm.expect(asg.DepartmentName).to.eql('Finance'));",
+                  "pm.environment.set('assignmentId', asg.AssignmentId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/workers/{{personId}}/child/assignments?effectiveDate=2026-12-28"
+          }
+        },
+        {
+          "name": "Get Assignment Effective 2027-01-15 (IT via Effective-Of Header)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const asg = pm.response.json().items[0];",
+                  "pm.test('Department on 2027-01-15 is IT', () => pm.expect(asg.DepartmentName).to.eql('IT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Effective-Of", "value": "RangeMode=UPDATE;RangeStartDate=2027-01-15" }
+            ],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/workers/{{personId}}/child/assignments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Absences",
+      "item": [
+        {
+          "name": "Get Absences for 100100",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('items array returned', () => pm.expect(pm.response.json().items).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/absences?q=PersonNumber='100100'"
+          }
+        },
+        {
+          "name": "Create Absence (Idempotent)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 or 200 replay', () => pm.expect([200, 201]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('Absence ID returned', () => pm.expect(body.PersonAbsenceEntryId).to.be.a('number'));",
+                  "pm.environment.set('absenceId', body.PersonAbsenceEntryId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "POSTMAN-100100-20270210-20270211" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"PersonNumber\": \"100100\",\n  \"AbsenceType\": \"Annual Leave\",\n  \"StartDate\": \"2027-02-10\",\n  \"EndDate\": \"2027-02-11\",\n  \"Comments\": \"Postman E2E verification\"\n}"
+            },
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/absences"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Goals",
+      "item": [
+        {
+          "name": "Get Employee Goals",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has goals', () => pm.expect(pm.response.json().items.length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/goals?q=PersonNumber='100100'"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Learning",
+      "item": [
+        {
+          "name": "Get Learner Learning Records",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has learning records', () => pm.expect(pm.response.json().items.length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/learnerLearningRecords?q=PersonNumber='100100'"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Documents",
+      "item": [
+        {
+          "name": "Get Document Records",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has document records', () => pm.expect(pm.response.json().items.length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{mockHcmUrl}}{{apiPrefix}}/documentRecords?q=PersonNumber='100100'"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Integration APIs",
+      "item": [
+        {
+          "name": "POST Employee Profile (Date-Effective 2027-01-15)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Orchestrated profile has IT department & correlationId', () => {",
+                  "  pm.expect(body.employeeNumber).to.eql('100100');",
+                  "  pm.expect(body.departmentName).to.eql('IT');",
+                  "  pm.expect(body.correlationId).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100100\",\n  \"effectiveDate\": \"2027-01-15\"\n}" },
+            "url": "{{integrationUrl}}/integrations/employee-profile"
+          }
+        },
+        {
+          "name": "POST Leave Request Step 1 - Confirmation Preview",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Requires confirmation before POST', () => pm.expect(pm.response.json().status).to.eql('CONFIRMATION_REQUIRED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"personNumber\": \"100100\",\n  \"absenceType\": \"Annual Leave\",\n  \"startDate\": \"2027-03-05\",\n  \"endDate\": \"2027-03-06\",\n  \"confirmed\": false\n}"
+            },
+            "url": "{{integrationUrl}}/integrations/leave-request"
+          }
+        },
+        {
+          "name": "GET Paginated Worker Summary (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Fetched 120 workers across 3 pages', () => {",
+                  "  pm.expect(pm.response.json().totalWorkersRetrieved).to.eql(120);",
+                  "  pm.expect(pm.response.json().pagesFetched).to.eql(3);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{integrationUrl}}/integrations/workers/summary?pageSize=50"
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - Failure Scenarios",
+      "item": [
+        {
+          "name": "Unauthorized Cross-Employee Access (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('Normalized error code INT-AUTHZ-001', () => pm.expect(pm.response.json().errorCode).to.eql('INT-AUTHZ-001'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100105\"\n}" },
+            "url": "{{integrationUrl}}/integrations/employee-profile"
+          }
+        },
+        {
+          "name": "Inject Single 503 Fault",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Status is 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"mode\": \"503\",\n  \"count\": 1\n}" },
+            "url": "{{mockHcmUrl}}/mock/failure-mode"
+          }
+        },
+        {
+          "name": "Verify Integration Recovers After 503 Retry",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Recovered to 200 via retry', () => pm.response.to.have.status(200));",
+                  "pm.test('Returned employee 100100', () => pm.expect(pm.response.json().employeeNumber).to.eql('100100'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"personNumber\": \"100100\"\n}" },
+            "url": "{{integrationUrl}}/integrations/employee-profile"
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - MCP-related APIs",
+      "item": [
+        {
+          "name": "MCP Server Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exposes 7 tools', () => pm.expect(pm.response.json().toolCount).to.eql(7));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{mcpUrl}}/health" }
+        },
+        {
+          "name": "List MCP Tools & Schemas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const names = pm.response.json().tools.map(t => t.name);",
+                  "pm.test('Contains expected HCM business tools', () => {",
+                  "  pm.expect(names).to.include('get_employee_profile');",
+                  "  pm.expect(names).to.include('create_employee_absence');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{mcpUrl}}/tools" }
+        },
+        {
+          "name": "Invoke MCP Tool get_employee_profile (Semantic Output)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Semantic fields mapped', () => {",
+                  "  pm.expect(body.employee_id).to.eql('100100');",
+                  "  pm.expect(body.full_name).to.be.a('string');",
+                  "  pm.expect(body.department).to.eql('IT');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"employee_id\": \"100100\",\n  \"effective_date\": \"2027-01-15\"\n}" },
+            "url": "{{mcpUrl}}/tools/get_employee_profile/invoke"
+          }
+        }
+      ]
+    }
+  ]
+}

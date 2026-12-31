@@ -1,0 +1,315 @@
+"""Official Model Context Protocol (MCP) Server using FastMCP (mcp Python SDK).
+
+Supports:
+- Transport 1: Streamable HTTP at /mcp (standard remote MCP transport)
+- Transport 2: stdio (run `python -m app.server --stdio` for Claude Desktop / Cursor)
+
+Routes all 7 fine-grained business tools to either:
+- Local integration-service (ORCHESTRATION_MODE=local), OR
+- Live Oracle Integration Cloud REST Triggers (ORCHESTRATION_MODE=oic).
+"""
+
+import argparse
+from contextlib import asynccontextmanager
+from typing import Any
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException
+from mcp.server.fastmcp import Context, FastMCP
+from app.client import orchestration_client
+from app.config import settings
+from schemas.tool_models import CreateAbsenceInput, EmployeeQueryInput
+from tools.document_tools import run_get_employee_documents
+from tools.employee_tools import run_get_employee_assignment, run_get_employee_profile
+from tools.leave_tools import (
+    run_create_employee_absence,
+    run_get_employee_leave_information,
+)
+from tools.talent_tools import run_get_employee_goals, run_get_employee_learning_records
+
+mcp = FastMCP(
+    "Oracle HCM AI Integration Hub",
+    stateless_http=True,
+    streamable_http_path="/",
+)
+
+
+def _extract_caller_headers(ctx: Context | None) -> tuple[str | None, str | None]:
+    """Extracts Authorization bearer token & X-Correlation-Id from HTTP MCP requests when present."""
+    if ctx is None:
+        return None, None
+    try:
+        req = ctx.request_context.request
+        if req is None:
+            return None, None
+        auth = req.headers.get("authorization", "")
+        token = auth[len("Bearer ") :].strip() if auth.lower().startswith("bearer ") else None
+        corr_id = req.headers.get("x-correlation-id")
+        return token, corr_id
+    except Exception:
+        return None, None
+
+
+@mcp.tool(
+    name="get_employee_profile",
+    description=(
+        "Retrieve an employee's enterprise profile (name, email, department, job title, "
+        "manager, legal employer, employment status). Supports date-effective lookup via "
+        "effective_date (YYYY-MM-DD)."
+    ),
+)
+async def get_employee_profile(
+    employee_id: str,
+    effective_date: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id, effective_date=effective_date)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_profile(
+        orchestration_client,
+        validated.employee_id,
+        validated.effective_date,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="get_employee_assignment",
+    description=(
+        "Retrieve an employee's active assignment details (department, job title, location, "
+        "business unit, manager, effective dates). Pass effective_date (YYYY-MM-DD) for "
+        "historical or future-dated Oracle HCM queries."
+    ),
+)
+async def get_employee_assignment(
+    employee_id: str,
+    effective_date: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id, effective_date=effective_date)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_assignment(
+        orchestration_client,
+        validated.employee_id,
+        validated.effective_date,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="get_employee_leave_information",
+    description=(
+        "Retrieve an employee's current leave balances and submitted absence history."
+    ),
+)
+async def get_employee_leave_information(
+    employee_id: str,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_leave_information(
+        orchestration_client,
+        validated.employee_id,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="create_employee_absence",
+    description=(
+        "Submit a leave/absence request for an employee. SAFETY RULE: First call with "
+        "confirmed=false to preview the request and ask the user for explicit confirmation. "
+        "Only call with confirmed=true after the user explicitly confirms."
+    ),
+)
+async def create_employee_absence(
+    employee_id: str,
+    leave_type: str,
+    start_date: str,
+    end_date: str,
+    comments: str | None = None,
+    confirmed: bool = False,
+    idempotency_key: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = CreateAbsenceInput(
+        employee_id=employee_id,
+        leave_type=leave_type,
+        start_date=start_date,
+        end_date=end_date,
+        comments=comments,
+        confirmed=confirmed,
+        idempotency_key=idempotency_key,
+    )
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_create_employee_absence(
+        orchestration_client,
+        validated.employee_id,
+        validated.leave_type,
+        validated.start_date,
+        validated.end_date,
+        validated.comments,
+        validated.confirmed,
+        validated.idempotency_key,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="get_employee_goals",
+    description="Retrieve an employee's performance and development goals.",
+)
+async def get_employee_goals(
+    employee_id: str,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_goals(
+        orchestration_client,
+        validated.employee_id,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="get_employee_learning_records",
+    description="Retrieve an employee's assigned and completed learning courses.",
+)
+async def get_employee_learning_records(
+    employee_id: str,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_learning_records(
+        orchestration_client,
+        validated.employee_id,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+@mcp.tool(
+    name="get_employee_documents",
+    description="Retrieve an employee's HR document records (metadata only, no attachments).",
+)
+async def get_employee_documents(
+    employee_id: str,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    validated = EmployeeQueryInput(employee_id=employee_id)
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_get_employee_documents(
+        orchestration_client,
+        validated.employee_id,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
+TOOL_DISPATCH = {
+    "get_employee_profile": run_get_employee_profile,
+    "get_employee_assignment": run_get_employee_assignment,
+    "get_employee_leave_information": run_get_employee_leave_information,
+    "create_employee_absence": run_create_employee_absence,
+    "get_employee_goals": run_get_employee_goals,
+    "get_employee_learning_records": run_get_employee_learning_records,
+    "get_employee_documents": run_get_employee_documents,
+}
+
+
+mcp_http_app = mcp.streamable_http_app()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(
+    title="Oracle HCM AI Integration Hub — Official MCP Server",
+    description=(
+        "Real Model Context Protocol (MCP) server built with FastMCP. "
+        "Connect MCP clients to /mcp (Streamable HTTP) or run with --stdio."
+    ),
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health", tags=["Operations"])
+async def health() -> dict[str, Any]:
+    return {
+        "status": "healthy",
+        "service": "mcp-server",
+        "protocol": "Model Context Protocol (FastMCP)",
+        "transport": "streamable-http",
+        "mcpEndpoint": "/mcp",
+        "orchestrationMode": settings.orchestration_mode,
+        "toolCount": len(TOOL_DISPATCH),
+    }
+
+
+@app.get("/tools", tags=["MCP Inspection"])
+async def list_tools_rest() -> dict[str, Any]:
+    """Convenience inspection endpoint for Postman/debugging alongside native MCP list_tools."""
+    tools = await mcp.list_tools()
+    return {
+        "count": len(tools),
+        "tools": [
+            {
+                "name": t.name,
+                "description": t.description,
+                "inputSchema": t.inputSchema,
+            }
+            for t in tools
+        ],
+    }
+
+
+@app.post("/tools/{tool_name}/invoke", tags=["MCP Inspection"])
+async def invoke_tool_rest(
+    tool_name: str,
+    arguments: dict[str, Any],
+    authorization: str | None = Header(default=None),
+    x_correlation_id: str | None = Header(default=None, alias="X-Correlation-Id"),
+) -> dict[str, Any]:
+    """REST debug adapter for Postman; real AI agents use JSON-RPC over /mcp or stdio."""
+    fn = TOOL_DISPATCH.get(tool_name)
+    if not fn:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP tool '{tool_name}'")
+    token = (
+        authorization[len("Bearer ") :].strip()
+        if authorization and authorization.lower().startswith("bearer ")
+        else None
+    )
+    return await fn(
+        orchestration_client,
+        **arguments,
+        caller_token=token,
+        correlation_id=x_correlation_id,
+    )
+
+
+app.mount("/mcp", mcp_http_app)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Oracle HCM AI Integration Hub MCP Server")
+    parser.add_argument(
+        "--stdio",
+        action="store_true",
+        help="Run using stdio transport (for Claude Desktop / Cursor / local MCP hosts)",
+    )
+    args = parser.parse_args()
+    if args.stdio:
+        mcp.run(transport="stdio")
+    else:
+        uvicorn.run(app, host="127.0.0.1", port=settings.mcp_server_port)

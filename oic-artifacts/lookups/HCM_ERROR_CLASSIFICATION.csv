@@ -1,0 +1,10 @@
+HTTP_STATUS,ERROR_CODE,RETRYABLE,ACTION_STRATEGY
+400,HCM-VALIDATION-001,N,Return normalized validation error to caller immediately
+401,HCM-AUTH-401,N,Refresh OAuth 2.0 token or alert integration admin
+403,HCM-AUTHZ-403,N,Stop immediately; review Fusion role/data security privilege
+404,HCM-NOTFOUND-404,N,Return not found; do not retry
+409,HCM-CONFLICT-409,N,Reconcile existing transaction state before any resubmission
+429,HCM-THROTTLED-429,Y,Retry with exponential backoff honoring Retry-After
+500,HCM-SERVER-500,N,Capture fault payload and alert support (GET retry optional)
+503,HCM-UNAVAILABLE-503,Y,Retry with exponential backoff up to configured budget
+504,HCM-TIMEOUT-RECONCILE,N,Query Idempotency-Key state before resubmitting POST

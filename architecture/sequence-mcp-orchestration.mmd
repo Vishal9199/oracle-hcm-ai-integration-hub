@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant Client as MCP Client
+    participant MCP as FastMCP Server (/mcp or stdio)
+    participant Router as OrchestrationClient
+    participant Local as Local Integration Service
+    participant OIC as Live Oracle Integration Cloud
+
+    Client->>MCP: JSON-RPC tools/list
+    MCP-->>Client: 7 fine-grained business tools + JSON schemas
+    Client->>MCP: JSON-RPC tools/call (e.g. get_employee_goals)
+    MCP->>MCP: Validate input via Pydantic model
+    MCP->>Router: invoke("employee_goals", payload, bearerToken, correlationId)
+    alt ORCHESTRATION_MODE = local
+        Router->>Local: POST /integrations/employee-goals
+        Local-->>Router: Canonical JSON
+    else ORCHESTRATION_MODE = oic
+        Router->>OIC: POST /ic/api/integration/v1/flows/rest/EMP_GOALS_ORCH/1.0/employee-goals
+        OIC-->>Router: Canonical JSON
+    end
+    Router-->>MCP: Canonical JSON
+    MCP->>MCP: semantic_mapper -> AI-friendly fields
+    MCP-->>Client: Structured MCP tool output

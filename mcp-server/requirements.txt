@@ -1,0 +1,14 @@
+# MCP Server Dependencies (Official Model Context Protocol Python SDK)
+# mcp: Official MCP Python SDK providing FastMCP, JSON-RPC schema generation, stdio & Streamable HTTP transports
+mcp[cli]>=1.6.0,<2.0.0
+# fastapi + uvicorn: Wraps Streamable HTTP /mcp endpoint alongside /health and operational checks
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+# pydantic + pydantic-settings: Structured semantic tool input/output models and .env config
+pydantic>=2.9.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+# httpx: Thin async REST client calling either local integration-service or live OIC REST Triggers
+httpx>=0.27.0,<1.0.0
+# pytest / pytest-asyncio: Automated MCP tool, schema, and semantic mapping tests
+pytest>=8.3.0,<9.0.0
+pytest-asyncio>=0.24.0,<1.0.0

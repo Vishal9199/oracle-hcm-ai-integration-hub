@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    participant PM as Postman Runner / Newman
+    participant HCM as Mock HCM API (:8001)
+    participant INT as Integration Service (:8002)
+    participant MCP as MCP Server (:8003)
+
+    PM->>HCM: 01 POST /mock/demo-token (100100, 100010, 100001)
+    HCM-->>PM: Save userToken, managerToken, adminToken
+    PM->>HCM: 02 GET /workers?q=PersonNumber='100100'
+    HCM-->>PM: Save personId
+    PM->>HCM: 03 GET /workers/{personId}/child/assignments (2026 & 2027)
+    HCM-->>PM: Verify Finance (2026) -> IT (2027)
+    PM->>HCM: 04 POST /absences (Idempotency-Key)
+    HCM-->>PM: 201 Created (save absenceId)
+    PM->>INT: 08 POST /integrations/employee-profile & leave-request preview
+    INT-->>PM: Verify canonical transform & confirmation gate
+    PM->>HCM: 09 POST /mock/failure-mode (503 x1)
+    PM->>INT: 09 POST /integrations/employee-profile
+    INT-->>PM: 200 OK (auto-recovered via retry)
+    PM->>MCP: 10 GET /tools & POST /tools/get_employee_profile/invoke
+    MCP-->>PM: Verify semantic mapping output

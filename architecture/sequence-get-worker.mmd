@@ -1,0 +1,20 @@
+sequenceDiagram
+    autonumber
+    participant AI as AI Agent / MCP Client
+    participant MCP as MCP Server (:8003)
+    participant INT as Integration Service (:8002)
+    participant HCM as Oracle Fusion HCM / Mock (:8001)
+
+    AI->>MCP: call_tool("get_employee_profile", {employee_id:"100100", effective_date:"2027-01-15"})
+    MCP->>INT: POST /integrations/employee-profile (Bearer JWT + X-Correlation-Id)
+    INT->>INT: Authenticate token (AuthN) & authorize access (AuthZ)
+    INT->>HCM: GET /workers?q=PersonNumber='100100' (Effective-Of + REST-Framework-Version: 4)
+    HCM-->>INT: 200 OK (PersonId=30000000100100)
+    INT->>HCM: GET /workers/30000000100100/child/workRelationships
+    HCM-->>INT: 200 OK (LegalEmployer, WorkerType)
+    INT->>HCM: GET /workers/30000000100100/child/assignments (Effective-Of: 2027-01-15)
+    HCM-->>INT: 200 OK (DepartmentName=IT, JobName=Senior HCM Integration Analyst)
+    INT->>INT: Map Fusion fields -> Canonical JSON
+    INT-->>MCP: 200 OK (Canonical employee profile + correlationId)
+    MCP->>MCP: Map Canonical -> MCP Semantic fields
+    MCP-->>AI: {employee_id, full_name, department: "IT", job_title, employment_status}

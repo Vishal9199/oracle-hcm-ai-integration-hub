@@ -1,0 +1,14 @@
+# Offline Mock Oracle HCM REST API Dependencies
+# fastapi: REST API framework with automatic OpenAPI docs and async support
+fastapi>=0.115.0,<1.0.0
+# uvicorn: High-performance ASGI server to host FastAPI natively without Docker
+uvicorn[standard]>=0.32.0,<1.0.0
+# pydantic: Strict request/response schema validation matching Fusion HCM payloads
+pydantic>=2.9.0,<3.0.0
+# pydantic-settings: Typed environment variable configuration loading (.env)
+pydantic-settings>=2.6.0,<3.0.0
+# httpx: Async test client dependency for FastAPI integration tests
+httpx>=0.27.0,<1.0.0
+# pytest / pytest-asyncio: Automated unit and async API testing
+pytest>=8.3.0,<9.0.0
+pytest-asyncio>=0.24.0,<1.0.0
