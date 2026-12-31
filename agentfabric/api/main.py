@@ -10,13 +10,22 @@ Connects:
 """
 
 import json
+import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
+from dotenv import load_dotenv
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env")
+CONSOLE_HTML = Path(__file__).resolve().parents[1] / "console" / "index.html"
+
+
 from agentfabric.connectors import ConnectorRegistry
 from agentfabric.connectors.oracle_hcm import OracleHCMConnector
 from agentfabric.connectors.orchestration.oic import OICOrchestrationConnector
@@ -46,8 +55,23 @@ from agentfabric.registry import CapabilityRegistry, ToolRegistry, compile_from_
 from agentfabric.runtime import ActionPlanner, ActionSimulator
 from agentfabric.storage import InMemoryCache, SQLiteControlPlaneStore
 
-ROOT = Path(__file__).resolve().parents[2]
-CONSOLE_HTML = Path(__file__).resolve().parents[1] / "console" / "index.html"
+
+def _build_real_oracle_connector() -> tuple[OracleHCMConnector, str]:
+    """Connects AgentFabric directly to real Oracle Fusion HCM (or running mock-hcm-api) via OracleHCMClient.
+
+    Uses an in-memory stub ONLY when AGENTFABRIC_USE_STUB=1 (automated CI unit tests).
+    """
+    if os.environ.get("AGENTFABRIC_USE_STUB") == "1":
+        return OracleHCMConnector(client=_DemoHCMClient(), is_mock=True), "stub://ci-test"
+
+    hcm_mode = os.environ.get("HCM_MODE", "mock").lower()
+    base_url = (
+        os.environ.get("ORACLE_HCM_BASE_URL", "")
+        if hcm_mode == "oracle"
+        else os.environ.get("MOCK_HCM_BASE_URL", "http://127.0.0.1:8001")
+    )
+    # Use the real OracleHCMClient (pooled httpx, OAuth/Basic, retries, circuit breaker, live Fusion schemas!)
+    return OracleHCMConnector(client=None, is_mock=(hcm_mode != "oracle")), base_url
 
 
 class _DemoHCMClient:
@@ -112,13 +136,16 @@ class ControlPlaneState:
             "globex": Tenant(tenant_id="globex", name="Globex Financial", environment=Environment.SIT),
         }
         self.connectors = ConnectorRegistry()
-        self.connectors.register(OracleHCMConnector(client=_DemoHCMClient(), is_mock=True))
+        oracle_conn, oracle_base_url = _build_real_oracle_connector()
+        self.oracle_base_url = oracle_base_url
+        self.hcm_mode = "oracle" if not oracle_conn.metadata.is_mock else ("stub" if os.environ.get("AGENTFABRIC_USE_STUB") == "1" else "mock")
+        self.connectors.register(oracle_conn)
         self.connectors.register(OICOrchestrationConnector())
         self.connectors.register(ServiceNowConnector(is_mock=True))
 
         self.connections: dict[str, Connection] = {
-            "oracle_hcm": Connection(connection_id="conn-oracle", tenant_id="acme", connector_id="oracle_hcm", base_url="mock://oracle-hcm"),
-            "oic_gen3": Connection(connection_id="conn-oic", tenant_id="acme", connector_id="oic_gen3", base_url="https://oic.example.oraclecloud.com"),
+            "oracle_hcm": Connection(connection_id="conn-oracle", tenant_id="acme", connector_id="oracle_hcm", base_url=oracle_base_url),
+            "oic_gen3": Connection(connection_id="conn-oic", tenant_id="acme", connector_id="oic_gen3", base_url=os.environ.get("OIC_BASE_URL") or "https://oic.example.oraclecloud.com"),
             "servicenow": Connection(connection_id="conn-snow", tenant_id="acme", connector_id="servicenow", base_url="mock://servicenow"),
         }
 
@@ -184,6 +211,8 @@ async def health() -> dict[str, Any]:
         "status": "healthy",
         "product": "AgentFabric",
         "tagline": "Connect. Govern. Approve. Execute. Audit.",
+        "hcmMode": state.hcm_mode,
+        "oracleTarget": state.oracle_base_url,
         "connectors": len(state.connectors.list_connectors()),
         "publishedTools": len(state.tool_registry.list_callable_tools()),
         "auditIntegrityOk": ok,

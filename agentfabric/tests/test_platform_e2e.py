@@ -1,7 +1,10 @@
 """Phases 13–16 E2E tests: ServiceNow connector, SQLite/Cache storage, Control Plane API & Rahul Onboarding Demo."""
 
+import os
 from pathlib import Path
 from httpx import ASGITransport, AsyncClient
+
+os.environ["AGENTFABRIC_USE_STUB"] = "1"
 from agentfabric.api.main import app
 from agentfabric.connectors.servicenow import ServiceNowConnector
 from agentfabric.domain import AuditEvent, Connection, Transaction, TransactionStatus, compute_input_hash
