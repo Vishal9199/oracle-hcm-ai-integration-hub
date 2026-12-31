@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HR AI Assistant — Oracle HCM &amp; Policy Intelligence</title>
+<style>
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --bg: #f5f5f7;
+    --bg-ambient: radial-gradient(900px 420px at 18% -10%, rgba(0,122,255,0.10), transparent 60%),
+                  radial-gradient(760px 380px at 88% 0%, rgba(175,82,222,0.09), transparent 58%);
+    --glass: rgba(255,255,255,0.74);
+    --surface: #ffffff;
+    --surface-2: rgba(120,120,128,0.08);
+    --surface-hover: rgba(120,120,128,0.14);
+    --border: rgba(0,0,0,0.08);
+    --border-strong: rgba(0,0,0,0.14);
+    --text: #1d1d1f;
+    --text-2: #6e6e73;
+    --text-3: #86868b;
+    --blue: #007aff;
+    --indigo: #5856d6;
+    --purple: #af52de;
+    --green: #34c759;
+    --amber: #ff9500;
+    --red: #ff3b30;
+    --user-bubble: linear-gradient(135deg, #007aff 0%, #4f46e5 100%);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.04), 0 4px 14px rgba(0,0,0,0.04);
+    --shadow-lg: 0 8px 30px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.04);
+    --code-bg: #14171f;
+    --code-text: #d6e2ff;
+  }
+  [data-theme="dark"] {
+    --bg: #000000;
+    --bg-ambient: radial-gradient(900px 440px at 18% -10%, rgba(10,132,255,0.18), transparent 60%),
+                  radial-gradient(760px 380px at 88% 0%, rgba(191,90,242,0.15), transparent 58%);
+    --glass: rgba(28,28,30,0.74);
+    --surface: #1c1c1e;
+    --surface-2: rgba(120,120,128,0.22);
+    --surface-hover: rgba(120,120,128,0.34);
+    --border: rgba(255,255,255,0.10);
+    --border-strong: rgba(255,255,255,0.18);
+    --text: #f5f5f7;
+    --text-2: #a1a1a6;
+    --text-3: #8e8e93;
+    --blue: #0a84ff;
+    --indigo: #5e5ce6;
+    --purple: #bf5af2;
+    --green: #30d158;
+    --amber: #ff9f0a;
+    --red: #ff453a;
+    --user-bubble: linear-gradient(135deg, #0a84ff 0%, #5e5ce6 100%);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.4), 0 6px 18px rgba(0,0,0,0.35);
+    --shadow-lg: 0 14px 40px rgba(0,0,0,0.55), 0 1px 3px rgba(255,255,255,0.06);
+    --code-bg: #0c0d10;
+    --code-text: #d6e2ff;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--font);
+    background: var(--bg-ambient), var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  /* Frosted Header */
+  header {
+    height: 60px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    background: var(--glass);
+    backdrop-filter: saturate(180%) blur(22px);
+    -webkit-backdrop-filter: saturate(180%) blur(22px);
+    border-bottom: 1px solid var(--border);
+    z-index: 20;
+    flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .ai-orb {
+    width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+    background: conic-gradient(from 190deg, #007aff, #5856d6, #af52de, #00c7be, #007aff);
+    box-shadow: 0 0 18px rgba(88,86,214,0.35);
+    position: relative;
+  }
+  .ai-orb::after {
+    content: ""; position: absolute; inset: 4px; border-radius: 50%;
+    background: var(--surface); opacity: 0.28;
+  }
+  .brand-text { display: flex; flex-direction: column; min-width: 0; }
+  .brand h1 {
+    margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.02em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .brand .sub { font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+  .dot-live {
+    width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 3px rgba(52,199,89,0.20);
+  }
+  .dot-mock { background: var(--amber); box-shadow: 0 0 0 3px rgba(255,149,0,0.20); }
+
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .pill-ctl {
+    height: 32px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text); font-family: inherit;
+    font-size: 12.5px; font-weight: 500; padding: 0 12px; outline: none;
+    transition: border-color 0.18s, background 0.18s, transform 0.12s;
+  }
+  .pill-ctl:hover { background: var(--surface-hover); }
+  .pill-ctl:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0,122,255,0.18); }
+  select.pill-ctl { cursor: pointer; padding-right: 10px; }
+  input.pill-ctl { width: 118px; }
+  button.pill-btn {
+    height: 32px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text); font-family: inherit;
+    font-size: 12.5px; font-weight: 560; padding: 0 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.16s ease;
+  }
+  button.pill-btn:hover { background: var(--surface-hover); }
+  button.pill-btn:active { transform: scale(0.96); }
+  button.icon-btn { width: 32px; padding: 0; justify-content: center; font-size: 14px; }
+  button.btn-warn { color: var(--amber); border-color: rgba(255,149,0,0.35); background: rgba(255,149,0,0.08); }
+  .mode-pill {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2);
+    border: 1px solid var(--border);
+  }
+  .mode-pill.oracle { color: var(--green); border-color: rgba(52,199,89,0.38); background: rgba(52,199,89,0.10); }
+  .mode-pill.mock { color: var(--amber); border-color: rgba(255,149,0,0.38); background: rgba(255,149,0,0.10); }
+
+  /* Main Layout */
+  main { flex: 1; display: flex; overflow: hidden; min-height: 0; }
+  .chat-stage { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  .messages-wrap { flex: 1; overflow-y: auto; padding: 28px 24px 12px; scroll-behavior: smooth; }
+  .messages-inner { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  /* Hero Welcome */
+  .hero { text-align: center; padding: 34px 12px 18px; animation: rise 0.45s cubic-bezier(.22,1,.36,1); }
+  .hero .big-orb {
+    width: 58px; height: 58px; border-radius: 50%; margin: 0 auto 18px;
+    background: conic-gradient(from 180deg, #007aff, #5856d6, #af52de, #00c7be, #007aff);
+    box-shadow: 0 12px 36px rgba(88,86,214,0.30);
+    animation: spinSlow 14s linear infinite;
+  }
+  @keyframes spinSlow { to { transform: rotate(360deg); } }
+  .hero h2 {
+    margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.03em;
+    background: linear-gradient(135deg, var(--text) 30%, var(--indigo) 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .hero p { margin: 9px auto 0; max-width: 490px; font-size: 14.5px; color: var(--text-2); line-height: 1.5; }
+
+  /* Quick Action Chips */
+  .chips {
+    max-width: 780px; margin: 0 auto; padding: 6px 24px 10px;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; flex-shrink: 0;
+  }
+  .chip {
+    font-family: inherit; font-size: 12px; font-weight: 540;
+    padding: 6.5px 13px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--glass); color: var(--text);
+    backdrop-filter: blur(14px);
+    transition: all 0.16s cubic-bezier(.22,1,.36,1);
+  }
+  .chip:hover {
+    background: var(--surface); border-color: var(--border-strong);
+    transform: translateY(-1px); box-shadow: var(--shadow-sm);
+  }
+  .chip:active { transform: translateY(0) scale(0.97); }
+  .chip.rag {
+    background: linear-gradient(135deg, rgba(0,122,255,0.12), rgba(175,82,222,0.14));
+    border-color: rgba(88,86,214,0.34); color: var(--indigo); font-weight: 620;
+  }
+  [data-theme="dark"] .chip.rag { color: #b9b8ff; border-color: rgba(138,136,255,0.42); }
+
+  /* Messages */
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .msg-row { display: flex; flex-direction: column; animation: rise 0.28s cubic-bezier(.22,1,.36,1); }
+  .msg-row.user { align-items: flex-end; }
+  .msg-row.bot { align-items: flex-start; }
+  .msg { max-width: 86%; padding: 12px 16px; font-size: 14px; line-height: 1.54; letter-spacing: -0.005em; }
+  .msg.user {
+    background: var(--user-bubble); color: #fff;
+    border-radius: 20px 20px 6px 20px;
+    box-shadow: 0 4px 16px rgba(0,122,255,0.24);
+  }
+  .msg.bot {
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 20px 20px 20px 6px;
+    box-shadow: var(--shadow-sm);
+  }
+  .msg.err { border-color: rgba(255,59,48,0.35); background: rgba(255,59,48,0.08); }
+  .msg-meta { font-size: 10.5px; color: var(--text-3); margin: 4px 6px 0; display: flex; align-items: center; gap: 6px; }
+  .mini-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 9px; }
+  .mini-stat { background: var(--surface-2); border-radius: 12px; padding: 9px 11px; }
+  .mini-stat .k { font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+  .mini-stat .v { font-size: 13.5px; font-weight: 650; margin-top: 2px; color: var(--text); }
+  .cite-card { margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+  .cite-card summary {
+    padding: 8px 11px; font-size: 12px; cursor: pointer; font-weight: 560; list-style: none;
+    display: flex; justify-content: space-between; gap: 10px;
+  }
+  .cite-card summary::-webkit-details-marker { display: none; }
+  .cite-card .excerpt {
+    padding: 8px 11px 10px; font-size: 12px; color: var(--text-2); line-height: 1.5;
+    border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .badge-soft {
+    display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
+    text-transform: uppercase; padding: 2px 7px; border-radius: 999px;
+    background: rgba(88,86,214,0.12); color: var(--indigo);
+  }
+  [data-theme="dark"] .badge-soft { color: #b9b8ff; }
+
+  .confirm-box { margin-top: 12px; display: flex; gap: 8px; }
+  .btn-ok {
+    background: var(--green); color: #fff; border: none; border-radius: 999px;
+    padding: 8px 16px; font-family: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer;
+  }
+  .btn-ok:hover { filter: brightness(0.95); }
+  .btn-ghost {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 999px; padding: 8px 16px; font-family: inherit; font-size: 12.5px; font-weight: 560; cursor: pointer;
+  }
+
+  /* Typing Dots */
+  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 4px 2px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); animation: bounce 1.1s infinite ease-in-out; }
+  .typing i:nth-child(2) { animation-delay: 0.15s; }
+  .typing i:nth-child(3) { animation-delay: 0.30s; }
+  @keyframes bounce {
+    0%, 80%, 100% { transform: scale(0.7); opacity: 0.4; }
+    40% { transform: scale(1.05); opacity: 1; }
+  }
+
+  /* Floating Pill Composer */
+  .composer-area { padding: 8px 24px 20px; flex-shrink: 0; }
+  .composer-pill {
+    max-width: 780px; margin: 0 auto;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 6px 6px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: var(--shadow-lg);
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .composer-pill:focus-within {
+    border-color: rgba(0,122,255,0.55);
+    box-shadow: 0 0 0 4px rgba(0,122,255,0.14), var(--shadow-lg);
+  }
+  .composer-pill input {
+    flex: 1; border: none; background: transparent; outline: none;
+    color: var(--text); font-family: inherit; font-size: 14.5px; padding: 9px 0;
+  }
+  .composer-pill input::placeholder { color: var(--text-3); }
+  .send-btn {
+    width: 38px; height: 38px; border-radius: 50%; border: none; cursor: pointer;
+    background: var(--user-bubble); color: #fff; font-size: 17px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(0,122,255,0.32);
+    transition: transform 0.14s ease, filter 0.14s ease;
+  }
+  .send-btn:hover { filter: brightness(1.06); }
+  .send-btn:active { transform: scale(0.92); }
+  .composer-hint { max-width: 780px; margin: 7px auto 0; text-align: center; font-size: 11px; color: var(--text-3); }
+
+  /* Right Frosted Inspector */
+  aside.inspector {
+    width: 370px; flex-shrink: 0;
+    background: var(--glass);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: width 0.24s cubic-bezier(.22,1,.36,1), opacity 0.2s;
+  }
+  aside.inspector.collapsed { width: 0; opacity: 0; border-left: none; pointer-events: none; }
+  .seg-wrap { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .segmented { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 10px; background: var(--surface-2); }
+  .segmented button {
+    border: none; background: transparent; color: var(--text-2);
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    padding: 6px 8px; border-radius: 8px; cursor: pointer; transition: all 0.18s ease;
+  }
+  .segmented button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .insp-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .insp-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: var(--shadow-sm); }
+  .insp-card h3 {
+    margin: 0 0 10px; font-size: 11px; font-weight: 700;
+    letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  /* Dropzone */
+  .dropzone {
+    border: 1.5px dashed var(--border-strong); border-radius: 12px;
+    padding: 18px 12px; text-align: center; cursor: pointer;
+    background: var(--surface-2); transition: all 0.18s ease;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--blue); background: rgba(0,122,255,0.07); }
+  .dropzone .dz-title { font-size: 12.5px; font-weight: 620; color: var(--text); }
+  .dropzone .dz-sub { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+  .doc-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+  .doc-item + .doc-item { margin-top: 6px; }
+  .doc-item .dn { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-item .dm { font-size: 10.5px; color: var(--text-3); }
+  .del-btn { border: none; background: transparent; color: var(--text-3); cursor: pointer; font-size: 12px; padding: 4px 7px; border-radius: 7px; }
+  .del-btn:hover { color: var(--red); background: rgba(255,59,48,0.10); }
+
+  /* Trace JSON & Mapping */
+  .trace-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .trace-kv .tk { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+  .trace-kv .tk span { display: block; font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+  .trace-kv .tk b { font-size: 12px; color: var(--text); word-break: break-all; }
+  .trace-kv .tk.full { grid-column: span 2; }
+  pre {
+    margin: 0; font-family: var(--mono); font-size: 11.2px; line-height: 1.5;
+    background: var(--code-bg); color: var(--code-text);
+    border-radius: 12px; padding: 12px; overflow-x: auto; max-height: 360px;
+  }
+  .copy-btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+    border-radius: 7px; font-size: 10.5px; font-weight: 600; padding: 3px 8px; cursor: pointer;
+  }
+  .copy-btn:hover { color: var(--text); background: var(--surface-hover); }
+  table { width: 100%; border-collapse: collapse; font-size: 11.8px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+  th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); }
+  tr:last-child td { border-bottom: none; }
+  td code { font-family: var(--mono); font-size: 11px; color: var(--indigo); }
+  [data-theme="dark"] td code { color: #a5b4fc; }
+
+  @media (max-width: 980px) {
+    aside.inspector { position: fixed; right: 0; top: 60px; bottom: 0; z-index: 30; box-shadow: var(--shadow-lg); }
+    .controls select.pill-ctl { max-width: 140px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="ai-orb" aria-hidden="true"></div>
+    <div class="brand-text">
+      <h1>HR AI Assistant</h1>
+      <div class="sub"><span id="status-dot" class="dot-live dot-mock"></span> Oracle HCM &amp; Policy RAG via FastMCP</div>
+    </div>
+  </div>
+  <div class="controls">
+    <span id="mode-badge" class="mode-pill mock">MOCK</span>
+    <select id="persona" class="pill-ctl" title="Caller Identity">
+      <option value="100100">Employee · 100100</option>
+      <option value="100010">Manager · 100010</option>
+      <option value="100001">HR Admin · 100001</option>
+    </select>
+    <input id="emp-id" class="pill-ctl" placeholder="PersonNumber" title="Target Employee ID" />
+    <button id="btn-fault" class="pill-btn btn-warn" onclick="inject503()" title="Simulate 503 retry recovery">⚡ 503</button>
+    <button class="pill-btn icon-btn" onclick="toggleTheme()" title="Toggle Light / Dark mode" id="theme-btn">🌙</button>
+    <button class="pill-btn" onclick="toggleInspector()" id="insp-toggle">Inspector</button>
+  </div>
+</header>
+
+<main>
+  <section class="chat-stage">
+    <div class="messages-wrap" id="scroll-wrap">
+      <div class="messages-inner" id="messages">
+        <div class="hero" id="hero">
+          <div class="big-orb" aria-hidden="true"></div>
+          <h2>Ask anything about HR</h2>
+          <p>Live Oracle Fusion HCM data, date-effective assignments, two-step leave requests, and citation-grounded HR policy search — powered by real MCP.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="chips">
+      <button class="chip rag" onclick="sendPreset('What is our annual leave carry-forward policy?')">✦ HR Policy (RAG)</button>
+      <button class="chip" onclick="sendChip('profile')">Profile</button>
+      <button class="chip" onclick="sendChip('dept2026')">2026 Dept</button>
+      <button class="chip" onclick="sendChip('dept2027')">2027 Dept</button>
+      <button class="chip" onclick="sendChip('leave')">Leave Balance</button>
+      <button class="chip" onclick="sendChip('applyLeave')">Apply Leave</button>
+      <button class="chip" onclick="sendChip('goals')">Goals</button>
+      <button class="chip" onclick="sendChip('learning')">Learning</button>
+      <button class="chip" onclick="sendChip('docs')">Documents</button>
+      <button id="chip-403" class="chip" onclick="sendPreset('Show profile for employee 100105')">403 AuthZ</button>
+    </div>
+
+    <div class="composer-area">
+      <div class="composer-pill">
+        <input id="input" placeholder="Message HR AI Assistant..." autocomplete="off" onkeydown="if(event.key==='Enter') sendMsg()" />
+        <button class="send-btn" onclick="sendMsg()" aria-label="Send">↑</button>
+      </div>
+      <div class="composer-hint">Writes always require explicit confirmation · Policy answers cite exact source sections</div>
+    </div>
+  </section>
+
+  <aside class="inspector" id="inspector">
+    <div class="seg-wrap">
+      <div class="segmented">
+        <button id="tab-policy" class="active" onclick="switchTab('policy')">Policies</button>
+        <button id="tab-trace" onclick="switchTab('trace')">MCP Trace</button>
+        <button id="tab-map" onclick="switchTab('map')">Mapping</button>
+      </div>
+    </div>
+
+    <div class="insp-body" id="pane-policy">
+      <div class="insp-card">
+        <h3><span>Knowledge Base</span><span id="rag-mode-pill" class="badge-soft">EXTRACTIVE</span></h3>
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('rag-file').click()">
+          <div class="dz-title">Drop PDF, Markdown, or TXT</div>
+          <div class="dz-sub">or click to browse · max 15 MB</div>
+          <input type="file" id="rag-file" accept=".pdf,.md,.txt" style="display:none" onchange="uploadPolicy(this.files[0])" />
+        </div>
+      </div>
+      <div class="insp-card">
+        <h3><span>Indexed Documents</span><span id="rag-count">0</span></h3>
+        <div id="rag-docs"></div>
+      </div>
+    </div>
+
+    <div class="insp-body" id="pane-trace" style="display:none">
+      <div class="insp-card">
+        <h3>Latest Tool Call</h3>
+        <div class="trace-kv">
+          <div class="tk"><span>Tool</span><b id="t-name">—</b></div>
+          <div class="tk"><span>Latency</span><b id="t-lat">—</b></div>
+          <div class="tk full"><span>Correlation ID</span><b id="t-corr">—</b></div>
+        </div>
+      </div>
+      <div class="insp-card">
+        <h3><span>Semantic JSON Output</span><button class="copy-btn" onclick="copyJson()">Copy</button></h3>
+        <pre id="t-json">{ "status": "Waiting for first MCP tool call..." }</pre>
+      </div>
+    </div>
+
+    <div class="insp-body" id="pane-map" style="display:none">
+      <div class="insp-card">
+        <h3>3-Layer Semantic Mapping</h3>
+        <table>
+          <thead><tr><th>Oracle HCM</th><th>Integration</th><th>MCP</th></tr></thead>
+          <tbody>
+            <tr><td>PersonNumber</td><td>employeeNumber</td><td><code>employee_id</code></td></tr>
+            <tr><td>DisplayName</td><td>displayName</td><td><code>full_name</code></td></tr>
+            <tr><td>DepartmentName</td><td>departmentName</td><td><code>department</code></td></tr>
+            <tr><td>JobName</td><td>jobName</td><td><code>job_title</code></td></tr>
+            <tr><td>AssignmentStatusType</td><td>assignmentStatus</td><td><code>employment_status</code></td></tr>
+            <tr><td>LocationName</td><td>locationName</td><td><code>work_location</code></td></tr>
+            <tr><td>ManagerName</td><td>managerName</td><td><code>manager</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const msgs = document.getElementById('messages');
+const scrollWrap = document.getElementById('scroll-wrap');
+const empInput = document.getElementById('emp-id');
+const personaSel = document.getElementById('persona');
+let activeMode = 'mock';
+
+const savedTheme = localStorage.getItem('hr_ui_theme') || 'light';
+document.documentElement.setAttribute('data-theme', savedTheme);
+document.getElementById('theme-btn').textContent = savedTheme === 'dark' ? '☀️' : '🌙';
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('hr_ui_theme', next);
+  document.getElementById('theme-btn').textContent = next === 'dark' ? '☀️' : '🌙';
+}
+
+function toggleInspector() {
+  document.getElementById('inspector').classList.toggle('collapsed');
+}
+function switchTab(name) {
+  ['policy','trace','map'].forEach(t => {
+    document.getElementById('tab-' + t).classList.toggle('active', t === name);
+    document.getElementById('pane-' + t).style.display = t === name ? 'flex' : 'none';
+  });
+}
+
+fetch('/health').then(r => r.json()).then(h => {
+  activeMode = (h.hcmMode || 'mock').toLowerCase();
+  const badge = document.getElementById('mode-badge');
+  const dot = document.getElementById('status-dot');
+  badge.textContent = activeMode.toUpperCase();
+  badge.className = 'mode-pill ' + (activeMode === 'oracle' ? 'oracle' : 'mock');
+  dot.className = 'dot-live' + (activeMode === 'oracle' ? '' : ' dot-mock');
+  if (activeMode === 'oracle') {
+    personaSel.value = '100001';
+    empInput.placeholder = 'PersonNumber';
+    document.getElementById('btn-fault').style.display = 'none';
+    document.getElementById('chip-403').style.display = 'none';
+  } else {
+    empInput.value = '100100';
+  }
+}).catch(() => {});
+
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function dismissHero() {
+  const h = document.getElementById('hero');
+  if (h) h.remove();
+}
+function addMsg(html, cls='bot', meta='') {
+  dismissHero();
+  const row = document.createElement('div');
+  row.className = 'msg-row ' + (cls.includes('user') ? 'user' : 'bot');
+  const bubble = document.createElement('div');
+  bubble.className = 'msg ' + cls;
+  bubble.innerHTML = html;
+  row.appendChild(bubble);
+  if (meta) {
+    const m = document.createElement('div');
+    m.className = 'msg-meta';
+    m.textContent = meta;
+    row.appendChild(m);
+  }
+  msgs.appendChild(row);
+  scrollWrap.scrollTop = scrollWrap.scrollHeight;
+  return bubble;
+}
+function addTyping() {
+  return addMsg('<span class="typing"><i></i><i></i><i></i></span>', 'bot');
+}
+function updateTrace(data) {
+  document.getElementById('t-name').textContent = data.tool || 'none';
+  document.getElementById('t-lat').textContent = data.latencyMs ? data.latencyMs + ' ms' : '—';
+  const r = data.result || {};
+  document.getElementById('t-corr').textContent = r.correlation_id || r.correlationId || '—';
+  document.getElementById('t-json').textContent = JSON.stringify(r, null, 2);
+}
+function copyJson() {
+  navigator.clipboard?.writeText(document.getElementById('t-json').textContent);
+}
+
+function sendChip(kind) {
+  const target = (empInput.value || '').trim();
+  const map = {
+    dept2026: target ? `Show assignment for employee ${target} on 2026-12-28` : 'What department am I in on 2026-12-28?',
+    dept2027: target ? `Show assignment for employee ${target} on 2027-01-15` : 'What department am I in on 2027-01-15?',
+    profile: target ? `Show profile for employee ${target}` : 'Show my employee profile',
+    leave: target ? `Show leave balance for employee ${target}` : 'Show my leave balance',
+    applyLeave: target ? `Apply annual leave for employee ${target} from 2027-06-02 to 2027-06-03` : 'Apply annual leave from 2027-06-02 to 2027-06-03',
+    goals: target ? `Show goals for employee ${target}` : 'Show my goals',
+    learning: target ? `Show learning records for employee ${target}` : 'Show my learning courses',
+    docs: target ? `Show documents for employee ${target}` : 'Show my documents',
+  };
+  sendPreset(map[kind] || 'Show my employee profile');
+}
+function sendPreset(txt) {
+  document.getElementById('input').value = txt;
+  sendMsg();
+}
+
+async function inject503() {
+  const res = await fetch('/api/inject-fault', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({mode:'503', count:1})
+  });
+  const d = await res.json();
+  addMsg('<b>503 Fault Armed</b> — the next HCM call will hit a transient 503 and automatically retry with backoff.', 'bot', 'mock fault injection');
+  document.getElementById('t-json').textContent = JSON.stringify(d, null, 2);
+  switchTab('trace');
+}
+
+async function sendMsg() {
+  const input = document.getElementById('input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const persona = personaSel.value;
+  addMsg(escHtml(text), 'user');
+  const typing = addTyping();
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({persona, message: text})
+    });
+    const data = await res.json();
+    typing.parentElement.remove();
+    updateTrace(data);
+    const r = data.result || {};
+    const meta = data.tool ? `${data.tool} · ${data.latencyMs || 0} ms` : '';
+
+    if (r.error) {
+      addMsg(`<b>${escHtml(r.errorCode || 'ERROR')} (${escHtml(r.httpStatus || '')})</b><br>${escHtml(r.message || 'Request failed')}`, 'bot err', meta);
+    } else if (r.status === 'confirmation_required') {
+      const box = addMsg(`<b>Confirmation Required</b><div style="margin-top:4px">${escHtml(r.message)}</div><div class="confirm-box"><button class="btn-ok" id="c-yes">Confirm &amp; Submit</button><button class="btn-ghost" id="c-no">Cancel</button></div>`, 'bot', meta);
+      box.querySelector('#c-yes').onclick = async () => {
+        box.querySelector('.confirm-box').remove();
+        const t2 = addTyping();
+        const cr = await fetch('/api/confirm-leave', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({persona, arguments: data.arguments})
+        });
+        const cd = await cr.json();
+        t2.parentElement.remove();
+        updateTrace(cd);
+        const cr2 = cd.result || {};
+        if (cr2.error) addMsg(`<b>${escHtml(cr2.errorCode)}:</b> ${escHtml(cr2.message)}`, 'bot err');
+        else addMsg(`Leave <b>${escHtml(cr2.status)}</b> — Absence ID <b>${escHtml(cr2.absence_id)}</b> (${escHtml(cr2.department_at_leave_date)})`, 'bot', `${cd.tool} · ${cd.latencyMs} ms`);
+      };
+      box.querySelector('#c-no').onclick = () => {
+        box.querySelector('.confirm-box').remove();
+        addMsg('Cancelled — nothing was submitted to HCM.', 'bot');
+      };
+    } else if (Array.isArray(r.citations)) {
+      const tag = `<span class="badge-soft">${escHtml(r.synthesis_mode || 'extractive')}</span>`;
+      const cites = r.citations.map(c =>
+        `<details class="cite-card"><summary><span>${escHtml(c.filename)} · ${escHtml(c.section)}</span><span style="color:var(--text-3)">score ${escHtml(c.score)}</span></summary><div class="excerpt">${escHtml(c.excerpt)}</div></details>`
+      ).join('');
+      addMsg(`<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b>HR Policy Answer</b>${tag}</div><div>${escHtml(r.answer || '')}</div>${cites}`, 'bot', meta);
+    } else if (r.department) {
+      addMsg(
+        `<b>${escHtml(r.full_name)}</b> <span style="color:var(--text-3)">· ${escHtml(r.employee_id)}</span>` +
+        `<div class="mini-grid">` +
+        `<div class="mini-stat"><div class="k">Department</div><div class="v">${escHtml(r.department)}</div></div>` +
+        `<div class="mini-stat"><div class="k">Job Title</div><div class="v">${escHtml(r.job_title)}</div></div>` +
+        `<div class="mini-stat"><div class="k">Status</div><div class="v">${escHtml(r.employment_status)}</div></div>` +
+        `<div class="mini-stat"><div class="k">Manager</div><div class="v">${escHtml(r.manager || 'N/A')}</div></div>` +
+        `</div>`,
+        'bot', meta
+      );
+    } else if (r.leave_balances) {
+      const grid = r.leave_balances.map(b =>
+        `<div class="mini-stat"><div class="k">${escHtml(b.leave_type)}</div><div class="v">${escHtml(b.remaining_days)} days left</div><div style="font-size:10.5px;color:var(--text-3)">${escHtml(b.used_days)} used / ${escHtml(b.accrued_days)} accrued</div></div>`
+      ).join('');
+      addMsg(`<b>Leave Balances · ${escHtml(r.full_name)}</b><div class="mini-grid">${grid}</div>`, 'bot', meta);
+    } else if (r.goals) {
+      const list = r.goals.map(g => `<div class="doc-item"><span class="dn">${escHtml(g.title)}</span><span class="badge-soft">${escHtml(g.percent_complete)}%</span></div>`).join('');
+      addMsg(`<b>${escHtml(r.total_goals)} Performance Goals</b><div style="margin-top:8px">${list}</div>`, 'bot', meta);
+    } else if (r.learning_records) {
+      const list = r.learning_records.map(l => `<div class="doc-item"><span class="dn">${escHtml(l.course_title || l.course_code)}</span><span class="badge-soft">${escHtml(l.completion_status)}</span></div>`).join('');
+      addMsg(`<b>${escHtml(r.total_courses)} Learning Records</b><div style="margin-top:8px">${list}</div>`, 'bot', meta);
+    } else if (r.documents) {
+      const list = r.documents.map(d => `<div class="doc-item"><div><div class="dn">${escHtml(d.title)}</div><div class="dm">${escHtml(d.document_type)}</div></div></div>`).join('');
+      addMsg(`<b>${escHtml(r.total_documents)} HR Documents</b><div style="margin-top:8px">${list}</div>`, 'bot', meta);
+    } else {
+      addMsg(escHtml(r.message || 'Done — open MCP Trace in the Inspector to view details.'), 'bot', meta);
+    }
+  } catch (err) {
+    typing.parentElement.remove();
+    addMsg(`Unable to reach MCP server: ${escHtml(err)}`, 'bot err');
+  }
+}
+
+const dz = document.getElementById('dropzone');
+['dragenter','dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
+dz.addEventListener('drop', e => { if (e.dataTransfer.files[0]) uploadPolicy(e.dataTransfer.files[0]); });
+
+async function loadRagDocs() {
+  try {
+    const d = await fetch('/api/rag/documents').then(r => r.json());
+    document.getElementById('rag-mode-pill').textContent = (d.synthesisMode || 'extractive').toUpperCase();
+    document.getElementById('rag-count').textContent = (d.documents || []).length;
+    const box = document.getElementById('rag-docs');
+    if (!d.documents || !d.documents.length) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--text-3)">No policy files indexed yet.</div>';
+      return;
+    }
+    box.innerHTML = d.documents.map(doc =>
+      `<div class="doc-item">
+        <div style="min-width:0"><div class="dn">${escHtml(doc.filename)}</div><div class="dm">${escHtml(doc.file_type.toUpperCase())} · ${escHtml(doc.chunk_count)} chunks</div></div>
+        <button class="del-btn" title="Remove document" onclick="deletePolicy('${escHtml(doc.doc_id)}')">✕</button>
+      </div>`
+    ).join('');
+  } catch (e) {}
+}
+async function uploadPolicy(file) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const r = await fetch('/api/rag/upload', { method: 'POST', body: fd });
+  if (!r.ok) { addMsg('Upload failed: ' + escHtml(await r.text()), 'bot err'); return; }
+  const d = await r.json();
+  document.getElementById('rag-file').value = '';
+  addMsg(`Indexed <b>${escHtml(d.filename)}</b> (${escHtml(d.chunk_count)} searchable chunks). Ask any question about it now.`, 'bot', 'RAG Knowledge Base');
+  loadRagDocs();
+}
+async function deletePolicy(docId) {
+  await fetch('/api/rag/documents/' + encodeURIComponent(docId), { method: 'DELETE' });
+  loadRagDocs();
+}
+loadRagDocs();
+</script>
+</body>
+</html>
