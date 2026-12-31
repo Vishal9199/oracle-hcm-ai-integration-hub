@@ -4,7 +4,8 @@ param(
     [ValidateSet("mock", "oracle")]
     [string]$HcmMode = "mock",
     [ValidateSet("local", "oic")]
-    [string]$OrchestrationMode = "local"
+    [string]$OrchestrationMode = "local",
+    [switch]$WithUi
 )
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,3 +31,8 @@ if ($OrchestrationMode -eq "local") {
 
 Start-Process -FilePath $py -ArgumentList "-m app.server" -WorkingDirectory (Join-Path $root "mcp-server")
 Write-Host "Started mcp-server on http://127.0.0.1:8003 (ORCHESTRATION_MODE=$OrchestrationMode, MCP endpoint: /mcp)" -ForegroundColor Green
+
+if ($WithUi) {
+    Start-Process -FilePath $py -ArgumentList "demo-ui\app.py" -WorkingDirectory $root
+    Write-Host "Started Web Demo UI on http://127.0.0.1:8004" -ForegroundColor Cyan
+}

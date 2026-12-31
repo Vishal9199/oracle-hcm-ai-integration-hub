@@ -1,0 +1,65 @@
+name: CI — Tests & Newman Postman Suite
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      HCM_MODE: mock
+      ORCHESTRATION_MODE: local
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Set up Node.js 22 (for Newman)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r mock-hcm-api/requirements.txt -r integration-service/requirements.txt -r mcp-server/requirements.txt
+
+      - name: Run Mock HCM API tests
+        run: pytest mock-hcm-api/tests
+
+      - name: Run Integration Service tests (Oracle adapter + OIC orchestration)
+        run: pytest integration-service/tests
+
+      - name: Run MCP Server tests (FastMCP + semantic mapping)
+        run: pytest mcp-server/tests
+
+      - name: Start native services and run E2E Postman + MCP CLI verification
+        run: |
+          cp .env.example .env
+          python scripts/seed-data.py
+          (cd mock-hcm-api && uvicorn app.main:app --host 127.0.0.1 --port 8001) &
+          P1=$!
+          (cd integration-service && uvicorn app.main:app --host 127.0.0.1 --port 8002) &
+          P2=$!
+          (cd mcp-server && python -m app.server) &
+          P3=$!
+          trap "kill $P1 $P2 $P3 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8001/health && curl -sf http://127.0.0.1:8002/health && curl -sf http://127.0.0.1:8003/health; then
+              break
+            fi
+            sleep 1
+          done
+
+          python scripts/chat-demo.py --persona 100100 --prompt "What department am I in on 2027-01-15?"
+          npx --yes newman run postman/Oracle-HCM-MCP.postman_collection.json -e postman/dev.postman_environment.json

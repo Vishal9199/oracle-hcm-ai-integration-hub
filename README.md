@@ -1,5 +1,7 @@
 # Oracle HCM AI Integration Hub
 
+[![CI — Tests & Newman Postman Suite](https://github.com/Vishal9199/oracle-hcm-ai-integration-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Vishal9199/oracle-hcm-ai-integration-hub/actions/workflows/ci.yml)
+
 **MCP-enabled Oracle HCM integration using enterprise API orchestration**
 
 > An interview-ready, **Docker-free** enterprise reference architecture demonstrating how AI agents safely integrate with **Oracle Fusion Cloud HCM** through the **Model Context Protocol (MCP)** and **Oracle Integration Cloud (OIC)** orchestration patterns.
@@ -78,8 +80,8 @@ Copy-Item .env.example .env
 # 3. Run all automated tests (18 tests across all 3 services)
 powershell -ExecutionPolicy Bypass -File scripts\run-tests.ps1
 
-# 4. Launch all services locally (offline mock + local orchestration + MCP server)
-powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1 -HcmMode mock -OrchestrationMode local
+# 4. Launch all services locally (add -WithUi for the browser demo on :8004)
+powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1 -HcmMode mock -OrchestrationMode local -WithUi
 
 # 5. Optional: Try the no-API-key natural-language MCP CLI demo
 .\.venv\Scripts\python.exe scripts\chat-demo.py --persona 100100 --prompt "What department am I in on 2027-01-15?"
