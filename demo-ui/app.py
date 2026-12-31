@@ -9,13 +9,18 @@ Open:
     http://127.0.0.1:8004
 """
 
+import base64
+import hashlib
+import hmac
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 import httpx
 import uvicorn
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from mcp import ClientSession
@@ -23,6 +28,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
 sys.path.insert(0, str(ROOT / "scripts"))
 
 # Reuse the intent parser from chat-demo.py cleanly
@@ -54,14 +60,43 @@ class FaultRequest(BaseModel):
     count: int = 1
 
 
+def _mint_local_caller_token(persona: str) -> str:
+    """Mints a local Boundary-1 caller JWT using APP_JWT_SECRET when mock-hcm-api is offline."""
+    secret = os.environ.get("APP_JWT_SECRET", "dev-local-only-change-me-32-chars-minimum")
+    issuer = os.environ.get("APP_JWT_ISSUER", "oracle-hcm-ai-integration-hub")
+    audience = os.environ.get("APP_JWT_AUDIENCE", "hcm-integration-api")
+    now = int(time.time())
+    role = "admin" if persona == "100001" else ("manager" if persona == "100010" else "employee")
+    claims = {
+        "iss": issuer,
+        "aud": audience,
+        "iat": now,
+        "exp": now + 3600,
+        "sub": f"demo-ui:{persona}",
+        "personNumber": persona,
+        "role": role,
+        "scope": "hcm.read hcm.absence.write hcm.admin" if role == "admin" else "hcm.read hcm.absence.write",
+        "managedPersonNumbers": ["100100", "100101", "100102", "100103", "100104"] if role == "manager" else [],
+    }
+    def b64(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+    hdr = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode("utf-8"))
+    pl = b64(json.dumps(claims).encode("utf-8"))
+    sig = b64(hmac.new(secret.encode("utf-8"), f"{hdr}.{pl}".encode("ascii"), hashlib.sha256).digest())
+    return f"{hdr}.{pl}.{sig}"
+
+
 async def _call_mcp(
     persona: str, tool_name: str, arguments: dict[str, Any]
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    async with httpx.AsyncClient(timeout=5.0) as hc:
-        tok_resp = await hc.post(DEMO_TOKEN_URL, json={"personNumber": persona})
-        tok_resp.raise_for_status()
-        token = tok_resp.json()["access_token"]
+    if os.environ.get("HCM_MODE", "mock") == "oracle":
+        token = _mint_local_caller_token(persona)
+    else:
+        async with httpx.AsyncClient(timeout=5.0) as hc:
+            tok_resp = await hc.post(DEMO_TOKEN_URL, json={"personNumber": persona})
+            tok_resp.raise_for_status()
+            token = tok_resp.json()["access_token"]
 
     async with streamablehttp_client(
         MCP_URL, headers={"Authorization": f"Bearer {token}"}

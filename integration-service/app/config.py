@@ -5,13 +5,16 @@ Supports switching cleanly between:
 - HCM_MODE=mock   -> Offline Mock Oracle HCM API (dev/SIT only)
 """
 
+from pathlib import Path
 from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(ROOT_ENV_FILE), ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )

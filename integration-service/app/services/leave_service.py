@@ -68,24 +68,33 @@ async def orchestrate_leave_request(
     worker = await client.get_worker_by_person_number(
         req.personNumber, correlation_id=correlation_id, effective_date=req.startDate
     )
+    person_id = int(worker["PersonId"])
     assignments = await client.get_assignments(
-        int(worker["PersonId"]),
+        person_id,
         correlation_id=correlation_id,
         effective_date=req.startDate,
         person_number=req.personNumber,
+        worker=worker,
     )
     primary_asg = assignments[0] if assignments else {}
 
     # Inspect balances & existing absences
     balances = await client.get_absence_balances(
-        req.personNumber, correlation_id=correlation_id
+        req.personNumber, correlation_id=correlation_id, person_id=person_id
     )
     matching_balance = next(
         (b for b in balances if b.get("AbsenceType") == req.absenceType), None
     )
-    remaining_before = (
-        float(matching_balance["RemainingDays"]) if matching_balance else None
+    raw_remaining = (
+        matching_balance.get("RemainingDays")
+        if matching_balance and matching_balance.get("RemainingDays") is not None
+        else (
+            matching_balance.get("balanceAsOfBalanceCalculationDate")
+            if matching_balance
+            else None
+        )
     )
+    remaining_before = float(raw_remaining) if raw_remaining is not None else None
 
     idem_key = (
         header_idempotency_key
