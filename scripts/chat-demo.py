@@ -22,8 +22,23 @@ DEMO_TOKEN_URL = "http://127.0.0.1:8001/mock/demo-token"
 
 
 def _extract_employee_id(text: str, default_id: str) -> str:
-    match = re.search(r"\b(100\d{3})\b", text)
-    return match.group(1) if match else default_id
+    # Strip ISO dates first so years like 2026/2027 are never mistaken for PersonNumbers
+    cleaned = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text)
+    # Match explicit phrases like "employee 5514", "person 100105", "id E12345", "for 5514"
+    explicit = re.search(
+        r"\b(?:employee|worker|person|emp|id|for)\s+#?([A-Za-z0-9_-]{2,20})\b",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if explicit:
+        candidate = explicit.group(1)
+        if candidate.lower() not in {"me", "my", "the", "a", "an", "on", "in", "is", "from"} and any(c.isdigit() for c in candidate):
+            return candidate
+    # Fallback: standalone 4-10 digit number not matching a calendar year
+    standalone = re.search(r"\b(\d{4,10})\b", cleaned)
+    if standalone and standalone.group(1) not in {"2024", "2025", "2026", "2027", "2028", "2029", "2030"}:
+        return standalone.group(1)
+    return default_id
 
 
 def _extract_dates(text: str) -> list[str]:
