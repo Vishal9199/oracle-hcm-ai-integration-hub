@@ -90,6 +90,18 @@ def parse_intent(text: str, default_emp: str) -> tuple[str, dict[str, Any]] | No
             "withdraw_employee_absence",
             {"employee_id": emp_id, "absence_id": id_match.group(1)},
         )
+    # HR Policy RAG intent (must run BEFORE generic "leave" balance lookup!)
+    is_policy_question = bool(
+        re.search(
+            r"\b(policy|policies|carry[- ]?forward|carry[- ]?over|medical certificate|"
+            r"notice period|advance notice|how many .*days|accrue|accrual|"
+            r"eligible|eligibility|allowed|rule|rules|guideline|guidelines|handbook|wfh|remote work|reimbursement)\b",
+            low,
+        )
+    )
+    if is_policy_question:
+        return ("search_hr_policy", {"query": text.strip(), "top_k": 3})
+
     if any(k in low for k in ("assignment", "department", "job", "manager")):
         args: dict[str, Any] = {"employee_id": emp_id}
         if dates:
@@ -126,6 +138,7 @@ async def handle_prompt(
             "  - Show my employee profile\n"
             "  - What department am I in on 2026-12-28?\n"
             "  - What department am I in on 2027-01-15?\n"
+            "  - What is our annual leave carry-forward policy?   (HR Policy RAG)\n"
             "  - Show my leave balance\n"
             "  - Apply annual leave from 2027-05-03 to 2027-05-04\n"
             "  - Show my goals\n"

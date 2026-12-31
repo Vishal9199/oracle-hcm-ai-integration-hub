@@ -18,13 +18,14 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from mcp.server.fastmcp import Context, FastMCP
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("mcp_server")
 from app.client import orchestration_client
 from app.config import settings
+from app.rag import active_synthesis_mode, rag_store
 from schemas.tool_models import CreateAbsenceInput, EmployeeQueryInput
 from tools.document_tools import run_get_employee_documents
 from tools.employee_tools import run_get_employee_assignment, run_get_employee_profile
@@ -33,6 +34,7 @@ from tools.leave_tools import (
     run_get_employee_leave_information,
     run_withdraw_employee_absence,
 )
+from tools.policy_tools import run_search_hr_policy
 from tools.talent_tools import run_get_employee_goals, run_get_employee_learning_records
 
 mcp = FastMCP(
@@ -243,6 +245,23 @@ async def withdraw_employee_absence(
     )
 
 
+@mcp.tool(
+    name="search_hr_policy",
+    description=(
+        "Search uploaded HR policy documents (.md, .txt, .pdf) using RAG and return a "
+        "citation-grounded answer covering leave carry-forward, sick leave rules, notice periods, "
+        "approval workflows, and other company policies."
+    ),
+)
+async def search_hr_policy(
+    query: str,
+    top_k: int = 3,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    _, corr_id = _extract_caller_headers(ctx)
+    return await run_search_hr_policy(query=query, top_k=top_k, correlation_id=corr_id)
+
+
 TOOL_DISPATCH = {
     "get_employee_profile": run_get_employee_profile,
     "get_employee_assignment": run_get_employee_assignment,
@@ -252,6 +271,7 @@ TOOL_DISPATCH = {
     "get_employee_goals": run_get_employee_goals,
     "get_employee_learning_records": run_get_employee_learning_records,
     "get_employee_documents": run_get_employee_documents,
+    "search_hr_policy": run_search_hr_policy,
 }
 
 
@@ -361,7 +381,44 @@ async def health() -> dict[str, Any]:
         "mcpEndpoint": "/mcp",
         "orchestrationMode": settings.orchestration_mode,
         "toolCount": len(TOOL_DISPATCH),
+        "ragSynthesisMode": active_synthesis_mode(),
+        "ragDocumentCount": len(rag_store.list_documents()),
     }
+
+
+@app.get("/rag/documents", tags=["HR Policy RAG"])
+async def list_rag_documents() -> dict[str, Any]:
+    return {
+        "synthesisMode": active_synthesis_mode(),
+        "documents": rag_store.list_documents(),
+    }
+
+
+@app.post("/rag/documents/upload", status_code=201, tags=["HR Policy RAG"])
+async def upload_rag_document(file: UploadFile = File(...)) -> dict[str, Any]:
+    content = await file.read()
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File exceeds 15 MB upload limit.")
+    try:
+        return rag_store.ingest_document(file.filename or "policy.txt", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/rag/documents/{doc_id}", tags=["HR Policy RAG"])
+async def delete_rag_document(doc_id: str) -> dict[str, Any]:
+    if not rag_store.delete_document(doc_id):
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found")
+    return {"deleted": True, "doc_id": doc_id}
+
+
+@app.post("/rag/ask", tags=["HR Policy RAG"])
+async def ask_rag(payload: dict[str, Any]) -> dict[str, Any]:
+    query = str(payload.get("query") or "").strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Missing 'query'")
+    top_k = int(payload.get("top_k", 3))
+    return await rag_store.ask(query, top_k=top_k)
 
 
 @app.get("/tools", tags=["MCP Inspection"])

@@ -12,3 +12,7 @@ httpx>=0.27.0,<1.0.0
 # pytest / pytest-asyncio: Automated MCP tool, schema, and semantic mapping tests
 pytest>=8.3.0,<9.0.0
 pytest-asyncio>=0.24.0,<1.0.0
+# pypdf: Extracts page-level text from uploaded HR policy PDF files for local RAG
+pypdf>=5.0.0,<8.0.0
+# python-multipart: Required by FastAPI for multipart PDF/MD/TXT file uploads
+python-multipart>=0.0.12,<1.0.0

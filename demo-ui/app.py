@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
@@ -39,6 +39,7 @@ _chat_demo = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(_chat_demo)  # type: ignore[union-attr]
 
 MCP_URL = "http://127.0.0.1:8003/mcp/"
+MCP_REST_BASE = "http://127.0.0.1:8003"
 DEMO_TOKEN_URL = "http://127.0.0.1:8001/mock/demo-token"
 FAULT_URL = "http://127.0.0.1:8001/mock/failure-mode"
 
@@ -121,6 +122,35 @@ async def health() -> dict[str, str]:
         "service": "demo-ui",
         "hcmMode": os.environ.get("HCM_MODE", "mock"),
     }
+
+
+@app.get("/api/rag/documents")
+async def rag_list_documents() -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        r = await client.get(f"{MCP_REST_BASE}/rag/documents")
+        return r.json()
+
+
+@app.post("/api/rag/upload")
+async def rag_upload_document(file: UploadFile = File(...)) -> dict[str, Any]:
+    data = await file.read()
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        r = await client.post(
+            f"{MCP_REST_BASE}/rag/documents/upload",
+            files={"file": (file.filename or "policy.txt", data, file.content_type or "application/octet-stream")},
+        )
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return r.json()
+
+
+@app.delete("/api/rag/documents/{doc_id}")
+async def rag_delete_document(doc_id: str) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        r = await client.delete(f"{MCP_REST_BASE}/rag/documents/{doc_id}")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return r.json()
 
 
 @app.post("/api/chat")
@@ -269,6 +299,7 @@ HTML_PAGE = """<!DOCTYPE html>
       <button class="chip" onclick="sendChip('goals')">Goals</button>
       <button class="chip" onclick="sendChip('learning')">Learning</button>
       <button class="chip" onclick="sendChip('docs')">Documents</button>
+      <button class="chip" style="border-color:#38bdf8;color:#7dd3fc" onclick="sendPreset('What is our annual leave carry-forward policy?')">HR Policy (RAG)</button>
       <button id="chip-403" class="chip" onclick="sendPreset('Show profile for employee 100105')">403 AuthZ Demo</button>
     </div>
     <div id="messages" class="messages">
@@ -280,6 +311,15 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </section>
   <aside class="trace-col">
+    <div class="card">
+      <h2>HR Policy Library (RAG — PDF / MD / TXT)</h2>
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
+        <input type="file" id="rag-file" accept=".pdf,.md,.txt" style="font-size:11px;flex:1" />
+        <button onclick="uploadPolicy()">Upload</button>
+      </div>
+      <div id="rag-meta" style="font-size:11px;color:var(--muted);margin-bottom:6px">Synthesis: —</div>
+      <div id="rag-docs" style="font-size:11.5px;display:flex;flex-direction:column;gap:4px"></div>
+    </div>
     <div class="card">
       <h2>Live MCP Invocation Trace</h2>
       <div class="kv">
@@ -419,10 +459,50 @@ async function sendMsg() {
     addMsg(`<b>${r.total_courses} Learning Records</b>: ` + r.learning_records.map(l => `${l.course_code} [${l.completion_status}]`).join(' · '), 'bot');
   } else if (r.documents) {
     addMsg(`<b>${r.total_documents} Document Records</b>: ` + r.documents.map(d => `${d.document_type}: ${d.title}`).join(' · '), 'bot');
+  } else if (Array.isArray(r.citations)) {
+    const modeTag = `<span class="badge" style="font-size:10px;padding:2px 6px">${escHtml(r.synthesis_mode || 'extractive')}</span>`;
+    const cites = r.citations.map(c =>
+      `<details style="margin-top:6px;font-size:11.5px;color:#b8c7e0"><summary style="cursor:pointer"><b>${escHtml(c.filename)}</b> · ${escHtml(c.section)} (score ${c.score})</summary><div style="margin-top:4px;padding:6px;background:#0a1222;border-radius:6px">${escHtml(c.excerpt)}</div></details>`
+    ).join('');
+    addMsg(`<b>HR Policy Answer</b> ${modeTag}<br><div style="margin-top:5px">${escHtml(r.answer || '')}</div>${cites}`, 'bot');
   } else {
     addMsg(r.message || 'Done — inspect the JSON trace on the right.', 'bot');
   }
 }
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+async function loadRagDocs() {
+  try {
+    const d = await fetch('/api/rag/documents').then(r => r.json());
+    document.getElementById('rag-meta').textContent = `Synthesis mode: ${(d.synthesisMode || 'extractive').toUpperCase()} (${(d.documents||[]).length} doc(s))`;
+    const box = document.getElementById('rag-docs');
+    if (!d.documents || !d.documents.length) { box.textContent = 'No policy documents indexed.'; return; }
+    box.innerHTML = d.documents.map(doc =>
+      `<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;background:#0a1222;border-radius:6px">
+        <span><b>${escHtml(doc.filename)}</b> <span style="color:var(--muted)">(${doc.file_type}, ${doc.chunk_count} chunks)</span></span>
+        <button style="padding:2px 6px;font-size:10px" onclick="deletePolicy('${escHtml(doc.doc_id)}')">Del</button>
+      </div>`
+    ).join('');
+  } catch (e) {}
+}
+async function uploadPolicy() {
+  const f = document.getElementById('rag-file').files[0];
+  if (!f) { alert('Choose a .pdf, .md, or .txt HR policy file first.'); return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  const r = await fetch('/api/rag/upload', { method: 'POST', body: fd });
+  if (!r.ok) { alert('Upload failed: ' + await r.text()); return; }
+  const d = await r.json();
+  document.getElementById('rag-file').value = '';
+  addMsg(`📄 Indexed <b>${escHtml(d.filename)}</b> (${d.chunk_count} searchable chunks). Ask a question about it anytime!`, 'bot');
+  loadRagDocs();
+}
+async function deletePolicy(docId) {
+  await fetch('/api/rag/documents/' + encodeURIComponent(docId), { method: 'DELETE' });
+  loadRagDocs();
+}
+loadRagDocs();
 </script>
 </body>
 </html>
