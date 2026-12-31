@@ -11,12 +11,17 @@ Write-Host "`n=== 2/3 Integration Service Tests (Real Oracle Adapter + OIC Orche
 & $py -m pytest (Join-Path $root "integration-service\tests")
 $c2 = $LASTEXITCODE
 
-Write-Host "`n=== 3/3 MCP Server Tests (FastMCP + Semantic Mapping + Dual Mode) ===" -ForegroundColor Cyan
+Write-Host "`n=== 3/4 MCP Server Tests (FastMCP + Semantic Mapping + Dual Mode) ===" -ForegroundColor Cyan
 & $py -m pytest (Join-Path $root "mcp-server\tests")
 $c3 = $LASTEXITCODE
 
-if ($c1 -ne 0 -or $c2 -ne 0 -or $c3 -ne 0) {
-    Write-Host "`nOne or more test suites failed (exit codes: $c1, $c2, $c3)." -ForegroundColor Red
+Write-Host "`n=== 4/4 AgentFabric Core Tests ===" -ForegroundColor Cyan
+$env:PYTHONPATH = $root
+& $py -m pytest (Join-Path $root "agentfabric\tests")
+$c4 = $LASTEXITCODE
+
+if ($c1 -ne 0 -or $c2 -ne 0 -or $c3 -ne 0 -or $c4 -ne 0) {
+    Write-Host "`nOne or more test suites failed (exit codes: $c1, $c2, $c3, $c4)." -ForegroundColor Red
     exit 1
 }
-Write-Host "`nAll 3 test suites PASSED!" -ForegroundColor Green
+Write-Host "`nAll 4 test suites PASSED!" -ForegroundColor Green

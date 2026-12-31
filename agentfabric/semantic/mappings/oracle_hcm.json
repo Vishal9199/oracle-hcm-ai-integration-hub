@@ -1,0 +1,25 @@
+{
+  "connector_id": "oracle_hcm",
+  "entities": {
+    "Employee": {
+      "employee_id": ["PersonNumber", "employeeNumber"],
+      "full_name": ["DisplayName", "displayName"],
+      "email": ["WorkEmail", "workEmail"],
+      "department": ["DepartmentName", "departmentName"],
+      "job_title": ["JobName", "JobCode", "jobName"],
+      "employment_status": ["AssignmentStatusType", "assignmentStatus"],
+      "work_location": ["LocationName", "LocationCode", "locationName"],
+      "manager": ["ManagerName", "managerName"]
+    },
+    "Leave": {
+      "leave_id": ["PersonAbsenceEntryId", "personAbsenceEntryId", "absenceEntryId"],
+      "employee_id": ["PersonNumber", "personNumber", "employeeNumber"],
+      "leave_type": ["AbsenceType", "absenceType"],
+      "start_date": ["StartDate", "startDate"],
+      "end_date": ["EndDate", "endDate"],
+      "duration_days": ["DurationDays", "duration"],
+      "status": ["AbsenceStatusCd", "absenceStatusCd"],
+      "approval_status": ["ApprovalStatusCd", "approvalStatusCd"]
+    }
+  }
+}

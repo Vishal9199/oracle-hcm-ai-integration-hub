@@ -1,0 +1,75 @@
+"""Phases 13–16 E2E tests: ServiceNow connector, SQLite/Cache storage, Control Plane API & Rahul Onboarding Demo."""
+
+from pathlib import Path
+from httpx import ASGITransport, AsyncClient
+from agentfabric.api.main import app
+from agentfabric.connectors.servicenow import ServiceNowConnector
+from agentfabric.domain import AuditEvent, Connection, Transaction, TransactionStatus, compute_input_hash
+from agentfabric.storage import InMemoryCache, SQLiteControlPlaneStore
+
+
+async def test_servicenow_second_connector_lifecycle():
+    snow = ServiceNowConnector(is_mock=True)
+    conn = Connection(connection_id="c-snow", tenant_id="acme", connector_id="servicenow", base_url="mock://servicenow")
+
+    created = await snow.execute(conn, "create_incident", {"title": "New laptop", "requester_id": "100100"})
+    assert created.success is True and created.external_transaction_id.startswith("INC")
+    num = created.external_transaction_id
+
+    verified = await snow.verify(conn, "create_incident", {"external_transaction_id": num})
+    assert verified.success is True
+
+    closed = await snow.execute(conn, "close_incident", {"number": num})
+    assert closed.success is True and closed.data["status"] == "Closed"
+
+
+def test_sqlite_store_and_cache_backend(tmp_path: Path):
+    cache = InMemoryCache()
+    cache.set("k1", {"ok": True}, ttl_seconds=60)
+    assert cache.get("k1") == {"ok": True}
+
+    store = SQLiteControlPlaneStore(tmp_path / "af_test.db")
+    tx = Transaction(
+        transaction_id="tx-db-1",
+        tenant_id="acme",
+        user_id="u1",
+        agent_id="a1",
+        action="create_incident",
+        connector="servicenow",
+        input_hash=compute_input_hash({"a": 1}),
+        policy_result="REQUIRE_APPROVAL",
+        execution_status=TransactionStatus.VERIFIED,
+        correlation_id="c1",
+    )
+    store.save_transaction(tx)
+    loaded = store.load_transactions("acme")
+    assert len(loaded) == 1 and loaded[0].transaction_id == "tx-db-1"
+
+    evt = AuditEvent(event_id="e1", tenant_id="acme", event_type="test", actor_id="u1").seal()
+    store.append_audit(evt)
+    assert store.load_audit("acme")[0].verify_integrity() is True
+
+
+async def test_control_plane_api_and_rahul_onboarding_demo():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/")).status_code == 200
+        h = (await client.get("/health")).json()
+        assert h["product"] == "AgentFabric" and h["connectors"] == 3 and h["auditIntegrityOk"] is True
+
+        demo = (await client.post("/demo/onboarding")).json()
+        assert demo["audit_integrity_ok"] is True
+        assert set(demo["plan"]["systems_involved"]) == {"oracle_hcm", "servicenow"}
+        assert any(s["status"] == "APPROVAL_REQUIRED" for s in demo["executions"])
+        assert any(s["status"] == "VERIFIED" for s in demo["executions"])
+
+        rt = (await client.post("/evals/red-team")).json()
+        assert rt["security_score_pct"] == 100.0
+
+        ev = (await client.post("/evals/run")).json()
+        assert ev["tool_selection_accuracy"] == 1.0
+
+        dash = (await client.get("/dashboard")).json()
+        assert dash["connected_systems"] == 3 and dash["published_tools"] == 7
+
+        ver = (await client.get("/audit/verify")).json()
+        assert ver["integrity_ok"] is True

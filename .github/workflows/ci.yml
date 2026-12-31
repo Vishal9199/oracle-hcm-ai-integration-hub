@@ -47,6 +47,13 @@ jobs:
       - name: Run MCP Server tests (FastMCP + semantic mapping)
         run: pytest mcp-server/tests
 
+      - name: Run AgentFabric Control Plane tests & Onboarding Demo
+        env:
+          PYTHONPATH: .
+        run: |
+          pytest agentfabric/tests
+          python scripts/demo-onboarding.py
+
       - name: Start native services and run E2E Postman + MCP CLI verification
         run: |
           cp .env.example .env

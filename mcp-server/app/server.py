@@ -255,6 +255,58 @@ TOOL_DISPATCH = {
 }
 
 
+# --- Phase 10: MCP Resources & Prompts (Enterprise Context Exposure) ---
+@mcp.resource("agentfabric://capabilities")
+def resource_capabilities() -> str:
+    """Exposes registered AgentFabric enterprise capability metadata as JSON."""
+    return json.dumps(
+        {
+            "platform": "AgentFabric",
+            "orchestration_mode": settings.orchestration_mode,
+            "tools": sorted(TOOL_DISPATCH.keys()),
+            "write_tools": ["create_employee_absence", "withdraw_employee_absence"],
+        },
+        indent=2,
+    )
+
+
+@mcp.resource("agentfabric://semantic-mapping")
+def resource_semantic_mapping() -> str:
+    """Exposes canonical semantic field mappings for AI agent grounding."""
+    return json.dumps(
+        {
+            "Employee": {
+                "PersonNumber": "employee_id",
+                "DisplayName": "full_name",
+                "DepartmentName": "department",
+                "JobName": "job_title",
+                "AssignmentStatusType": "employment_status",
+            }
+        },
+        indent=2,
+    )
+
+
+@mcp.prompt(name="governed_leave_request")
+def prompt_governed_leave_request(employee_id: str, start_date: str, end_date: str, leave_type: str = "Annual Leave") -> str:
+    """Reusable governed workflow prompt enforcing preview before write execution."""
+    return (
+        f"Prepare a {leave_type} request for employee {employee_id} from {start_date} to {end_date}. "
+        "FIRST call create_employee_absence with confirmed=false to retrieve the preview, "
+        "present the balance and department clearly, and WAIT for explicit user confirmation "
+        "before calling with confirmed=true."
+    )
+
+
+@mcp.prompt(name="employee_onboarding_plan")
+def prompt_employee_onboarding_plan(employee_name: str) -> str:
+    """Reusable multi-system onboarding planning prompt (Oracle HCM + ServiceNow)."""
+    return (
+        f"Prepare a governed onboarding execution plan for {employee_name}. "
+        "Do NOT execute writes automatically; list target systems, risk level, and required approvals first."
+    )
+
+
 mcp_http_app = mcp.streamable_http_app()
 
 

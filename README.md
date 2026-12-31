@@ -1,6 +1,32 @@
-# Oracle HCM AI Integration Hub
+# AgentFabric — Enterprise AI Action & Integration Control Plane
 
 [![CI — Tests & Newman Postman Suite](https://github.com/Vishal9199/oracle-hcm-ai-integration-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Vishal9199/oracle-hcm-ai-integration-hub/actions/workflows/ci.yml)
+
+**"Connect. Govern. Approve. Execute. Audit."**
+
+> Evolved from **Oracle HCM AI Integration Hub**. **Oracle Fusion Cloud HCM** is the flagship first connector and live-verified reference vertical — **ServiceNow** and **Oracle Integration Cloud (OIC Gen 3)** plug into the exact same governance, approval, execution, reconciliation, and tamper-aware audit pipeline.
+
+## AgentFabric Control Plane Highlights
+- **Non-Bypassable Governance Path:** `User/Agent → Intent → Plan → Semantic Discovery → Policy → Risk → Approval → Execution → Verify/Reconcile → Transaction Journal → SHA-256 Hash-Chained Audit`
+- **Universal Connector SDK (`agentfabric/connectors/`):** `oracle_hcm` (wraps live-verified `OracleHCMClient`), `oic_gen3` (`ORCHESTRATION_MODE=oic`), and `servicenow` (2nd connector proving platform agnosticism)
+- **Capability & Tool Registry + API-to-Agent Compiler (`agentfabric/registry/`):** Compiles real OpenAPI / Fusion `/describe` metadata strictly into `DRAFT` capabilities (`DRAFT → REVIEW → APPROVED → PUBLISHED`)
+- **Canonical Semantic Layer (`agentfabric/semantic/`):** 11-entity ontology (`Employee`, `Assignment`, `Leave`, `Incident`, `Customer`, `Invoice`, …) with JSON-driven mappings & PII redaction
+- **Policy, Risk & Approval Engines (`agentfabric/governance/`):** Multi-tenant `ALLOW`/`DENY`/`REQUIRE_APPROVAL`, deterministic `LOW`→`CRITICAL` scoring, `USER`/`MANAGER`/`DUAL`/`ADMIN` approvals with expiry blocking
+- **Model-Agnostic Agent Runtime (`agentfabric/runtime/`):** `ActionPlanner`, dry-run `ActionSimulator`, `SHADOW` mode comparison, zero-key `DeterministicProvider` + optional OpenAI/Anthropic/Local adapters
+- **Evaluation & AI Red-Team Suite (`agentfabric/evals/`):** 7 eval metrics + **9 adversarial attack categories** (`100.0%` blocked on deterministic policy layer)
+- **FDE Web Console (`agentfabric/api/main.py`, `:8010`):** 13 operational views + 1-click **"Run Rahul's Onboarding Demo"** (Oracle HCM + ServiceNow)
+- **PostgreSQL-Ready Storage (`agentfabric/storage/`):** Production schema migration (`001_initial_postgres.sql`), local SQLite durable store, Redis-ready cache abstraction
+- **Quick Start (AgentFabric Console + Demo):**
+  ```powershell
+  $env:PYTHONPATH = (Get-Location).Path
+  .\.venv\Scripts\python.exe scripts\demo-onboarding.py
+  .\.venv\Scripts\python.exe -m agentfabric.api.main   # Open http://127.0.0.1:8010
+  ```
+- **Platform Docs:** [Product Architecture](docs/product-architecture.md) · [ADR-001](docs/adr/ADR-001-transform-to-agentfabric.md) · [Product Strategy](docs/product-strategy.md) · [Runbook](docs/runbook.md)
+
+---
+
+## Original Reference Vertical: Oracle HCM AI Integration Hub
 
 **MCP-enabled Oracle HCM integration using enterprise API orchestration**
 

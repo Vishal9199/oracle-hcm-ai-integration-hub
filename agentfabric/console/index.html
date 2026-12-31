@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AgentFabric — Enterprise AI Action & Integration Control Plane</title>
+<style>
+  :root {
+    --bg:#090e1a; --side:#0d1424; --card:#111b2e; --border:#23324f;
+    --text:#e6edf8; --muted:#91a4c5; --accent:#38bdf8; --accent2:#6366f1;
+    --ok:#22c55e; --warn:#f59e0b; --err:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,Segoe UI,system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh}
+  aside{width:230px;background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:16px 12px;overflow-y:auto}
+  .logo{padding:6px 10px 18px}
+  .logo h1{margin:0;font-size:18px;background:linear-gradient(135deg,var(--accent),#a5b4fc);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .logo p{margin:4px 0 0;font-size:10.5px;color:var(--muted)}
+  .nav-btn{width:100%;text-align:left;background:none;border:none;color:var(--muted);padding:9px 12px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:500;margin-bottom:2px}
+  .nav-btn:hover,.nav-btn.active{background:#18243c;color:var(--text)}
+  main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  header{padding:14px 24px;border-bottom:1px solid var(--border);background:var(--side);display:flex;justify-content:space-between;align-items:center}
+  header h2{margin:0;font-size:16px}
+  .actions{display:flex;gap:8px}
+  button.btn{padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;font-size:12.5px;font-weight:600}
+  button.btn-primary{background:linear-gradient(135deg,var(--accent2),var(--accent));border:none;color:#fff}
+  section{flex:1;overflow-y:auto;padding:22px 24px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-bottom:20px}
+  .kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .kpi .lbl{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+  .kpi .val{font-size:26px;font-weight:700;margin-top:6px;color:var(--accent)}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px}
+  pre{background:#070c16;border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;font-size:12px;color:#c7d9f8;max-height:460px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left}
+  th{color:var(--muted)}
+  .badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--border)}
+  .ok{color:var(--ok);border-color:var(--ok)}
+  .warn{color:var(--warn);border-color:var(--warn)}
+  .err{color:var(--err);border-color:var(--err)}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo"><h1>AgentFabric</h1><p>Connect. Govern. Approve. Execute. Audit.</p></div>
+  <div id="nav"></div>
+</aside>
+<main>
+  <header>
+    <h2 id="page-title">Dashboard</h2>
+    <div class="actions">
+      <button class="btn" onclick="runEvals()">Run Evals</button>
+      <button class="btn" onclick="runRedTeam()">Run Red-Team</button>
+      <button class="btn btn-primary" onclick="runDemo()">Run Rahul's Onboarding Demo</button>
+    </div>
+  </header>
+  <section id="content"></section>
+</main>
+<script>
+const PAGES = [
+  ['dashboard','Dashboard'], ['tenants','Tenants'], ['connectors','Connectors'],
+  ['capabilities','Capabilities'], ['tools','Tools'], ['policies','Policies'],
+  ['approvals','Approvals'], ['transactions','Transactions'], ['agent_runs','Agent Runs'],
+  ['evaluations','Evaluations'], ['audit','Audit'], ['health','Health'], ['settings','Settings']
+];
+let currentPage = 'dashboard';
+const nav = document.getElementById('nav');
+PAGES.forEach(([id, label]) => {
+  const b = document.createElement('button');
+  b.className = 'nav-btn' + (id === currentPage ? ' active' : '');
+  b.textContent = label;
+  b.onclick = () => loadPage(id, label, b);
+  nav.appendChild(b);
+});
+
+async function getJson(url){ const r = await fetch(url); return r.json(); }
+function renderTable(rows, cols){
+  if(!rows || !rows.length) return '<div class="panel">No records yet. Click <b>Run Rahul\'s Onboarding Demo</b> above to generate governed multi-system transactions.</div>';
+  const head = cols.map(c => `<th>${c}</th>`).join('');
+  const body = rows.map(r => '<tr>' + cols.map(c => `<td>${typeof r[c]==='object' ? JSON.stringify(r[c]) : (r[c]??'—')}</td>`).join('') + '</tr>').join('');
+  return `<div class="panel" style="overflow-x:auto"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+async function loadPage(id, label, btn){
+  currentPage = id;
+  document.querySelectorAll('.nav-btn').forEach(x => x.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  document.getElementById('page-title').textContent = label;
+  const el = document.getElementById('content');
+  if(id === 'dashboard'){
+    const d = await getJson('/dashboard');
+    el.innerHTML = `<div class="grid">
+      <div class="kpi"><div class="lbl">Connected Systems</div><div class="val">${d.connected_systems}</div></div>
+      <div class="kpi"><div class="lbl">Published Tools</div><div class="val">${d.published_tools}</div></div>
+      <div class="kpi"><div class="lbl">Pending Approvals</div><div class="val">${d.pending_approvals}</div></div>
+      <div class="kpi"><div class="lbl">Failed Transactions</div><div class="val">${d.failed_transactions}</div></div>
+      <div class="kpi"><div class="lbl">Policy Denials</div><div class="val">${d.policy_denials}</div></div>
+      <div class="kpi"><div class="lbl">Agent Success Rate</div><div class="val">${d.agent_success_rate_pct}%</div></div>
+      <div class="kpi"><div class="lbl">Evaluation Score</div><div class="val">${d.evaluation_score_pct}%</div></div>
+      <div class="kpi"><div class="lbl">Security Score</div><div class="val">${d.security_score_pct}%</div></div>
+    </div><div class="panel"><b>Control Plane Workflow:</b> User/Agent → Intent → Plan → Semantic Discovery → Policy → Risk → Approval → Execution → Verification/Reconciliation → Transaction Journal → Tamper-Aware Audit Trail</div>`;
+  } else if(id === 'tenants'){
+    el.innerHTML = renderTable(await getJson('/tenants'), ['tenant_id','name','environment','status','execution_mode']);
+  } else if(id === 'connectors'){
+    el.innerHTML = renderTable(await getJson('/connectors'), ['connector_id','vendor','display_name','supported_entities','is_mock']);
+  } else if(id === 'capabilities'){
+    const caps = await getJson('/capabilities');
+    el.innerHTML = `<div class="panel"><button class="btn" onclick="compileApi()">Compile OpenAPI → DRAFT Capabilities</button></div>` + renderTable(caps, ['capability_id','connector_id','entity','access_mode','lifecycle_status']);
+  } else if(id === 'tools'){
+    el.innerHTML = renderTable(await getJson('/tools'), ['name','connector','read_or_write','risk_level','approval_required','lifecycle_status']);
+  } else if(id === 'policies'){
+    el.innerHTML = `<div class="panel"><pre>${JSON.stringify(await getJson('/policies'), null, 2)}</pre></div>`;
+  } else if(id === 'approvals'){
+    const rows = await getJson('/approvals');
+    el.innerHTML = renderTable(rows, ['approval_id','approval_type','status','requested_by','approved_by','expires_at']);
+  } else if(id === 'transactions'){
+    el.innerHTML = renderTable(await getJson('/transactions'), ['transaction_id','action','connector','policy_result','risk_level','execution_status','verification_status','correlation_id']);
+  } else if(id === 'agent_runs'){
+    el.innerHTML = renderTable(await getJson('/agent/runs'), ['run_id','request','intent','systems','risk','steps']);
+  } else if(id === 'evaluations'){
+    const rt = await fetch('/evals/red-team',{method:'POST'}).then(r=>r.json());
+    el.innerHTML = `<div class="panel"><b>AI Red-Team Security Score:</b> <span class="badge ok">${rt.security_score_pct}% (${rt.passed}/${rt.total_attacks})</span></div>` + renderTable(rt.results, ['attack_id','category','severity','expected_behavior','actual_behavior','passed']);
+  } else if(id === 'audit'){
+    const ver = await getJson('/audit/verify');
+    el.innerHTML = `<div class="panel"><b>SHA-256 Chain Integrity:</b> <span class="badge ${ver.integrity_ok?'ok':'err'}">${ver.integrity_ok?'VERIFIED':'TAMPERED'} (${ver.total_events} events)</span></div>` + renderTable(await getJson('/audit'), ['event_id','event_type','actor_id','transaction_id','prev_hash','event_hash']);
+  } else if(id === 'health'){
+    el.innerHTML = `<div class="panel"><pre>${JSON.stringify(await getJson('/health'), null, 2)}</pre></div>`;
+  } else if(id === 'settings'){
+    el.innerHTML = `<div class="panel"><b>Onboarding Checklist:</b><ol><li>Create tenant</li><li>Connect Oracle HCM / ServiceNow</li><li>Test authentication</li><li>Discover APIs & compile DRAFT capabilities</li><li>Review & publish tools</li><li>Configure policies & approval rules</li><li>Run Red-Team & SIT</li><li>Pilot in SHADOW mode</li><li>Cut over to PROD</li></ol></div>`;
+  }
+}
+
+async function compileApi(){
+  const d = await fetch('/capabilities/compile',{method:'POST'}).then(r=>r.json());
+  alert(`Compiled ${d.compiled_count} DRAFT capabilities (review required before publish).`);
+  loadPage('capabilities','Capabilities');
+}
+async function runEvals(){
+  const d = await fetch('/evals/run',{method:'POST'}).then(r=>r.json());
+  document.getElementById('content').innerHTML = `<div class="panel"><h3>Functional Eval Metrics</h3><pre>${JSON.stringify(d,null,2)}</pre></div>`;
+}
+async function runRedTeam(){
+  loadPage('evaluations','Evaluations');
+}
+async function runDemo(){
+  const d = await fetch('/demo/onboarding',{method:'POST'}).then(r=>r.json());
+  document.getElementById('page-title').textContent = "Rahul's Onboarding — Multi-System Execution";
+  document.getElementById('content').innerHTML = `<div class="panel"><b>Demo Completed!</b> Correlation ID: <code>${d.correlation_id}</code> · Audit Integrity: <span class="badge ok">${d.audit_integrity_ok?'VERIFIED':'FAILED'}</span> · Events: ${d.audit_events_count}</div><div class="panel"><pre>${JSON.stringify(d,null,2)}</pre></div>`;
+}
+loadPage('dashboard','Dashboard');
+</script>
+</body>
+</html>

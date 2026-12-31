@@ -1,0 +1,111 @@
+"""Canonical vendor-neutral enterprise ontology for AgentFabric."""
+
+from agentfabric.domain import SemanticEntity
+
+CANONICAL_ONTOLOGY: dict[str, SemanticEntity] = {
+    "Employee": SemanticEntity(
+        entity_name="Employee",
+        description="Core workforce identity and employment summary.",
+        primary_key="employee_id",
+        fields={
+            "employee_id": "string",
+            "full_name": "string",
+            "email": "string",
+            "department": "string",
+            "job_title": "string",
+            "employment_status": "string",
+            "work_location": "string",
+            "manager": "string",
+        },
+        sensitive_fields=frozenset({"date_of_birth", "national_id", "salary", "ssn"}),
+    ),
+    "Assignment": SemanticEntity(
+        entity_name="Assignment",
+        description="Effective-dated position, department, job, and manager assignment.",
+        primary_key="assignment_id",
+        fields={
+            "assignment_id": "string",
+            "employee_id": "string",
+            "department": "string",
+            "job_title": "string",
+            "work_location": "string",
+            "manager": "string",
+            "effective_from": "date",
+            "effective_to": "date",
+        },
+    ),
+    "Department": SemanticEntity(
+        entity_name="Department",
+        description="Organizational unit / cost center.",
+        primary_key="department_id",
+        fields={"department_id": "string", "name": "string", "manager": "string"},
+    ),
+    "Manager": SemanticEntity(
+        entity_name="Manager",
+        description="Reporting line manager linked to employees.",
+        primary_key="employee_id",
+        fields={"employee_id": "string", "full_name": "string", "email": "string"},
+    ),
+    "Leave": SemanticEntity(
+        entity_name="Leave",
+        description="Employee absence request, duration, and approval status.",
+        primary_key="leave_id",
+        fields={
+            "leave_id": "string",
+            "employee_id": "string",
+            "leave_type": "string",
+            "start_date": "date",
+            "end_date": "date",
+            "duration_days": "number",
+            "status": "string",
+            "approval_status": "string",
+        },
+    ),
+    "Goal": SemanticEntity(
+        entity_name="Goal",
+        description="Performance or development goal.",
+        primary_key="goal_id",
+        fields={"goal_id": "string", "title": "string", "status": "string", "percent_complete": "number"},
+    ),
+    "LearningRecord": SemanticEntity(
+        entity_name="LearningRecord",
+        description="Assigned or completed learning item.",
+        primary_key="record_id",
+        fields={"record_id": "string", "course_code": "string", "course_title": "string", "completion_status": "string"},
+    ),
+    "Document": SemanticEntity(
+        entity_name="Document",
+        description="Enterprise HR document metadata (no raw binary attachments).",
+        primary_key="document_id",
+        fields={"document_id": "string", "document_type": "string", "title": "string", "issued_date": "date"},
+        sensitive_fields=frozenset({"attachment_bytes", "raw_content"}),
+    ),
+    "Incident": SemanticEntity(
+        entity_name="Incident",
+        description="ITSM service ticket / incident (e.g. ServiceNow).",
+        primary_key="incident_id",
+        fields={
+            "incident_id": "string",
+            "number": "string",
+            "title": "string",
+            "description": "string",
+            "status": "string",
+            "priority": "string",
+            "requester_id": "string",
+            "assigned_to": "string",
+        },
+    ),
+    "Customer": SemanticEntity(
+        entity_name="Customer",
+        description="External customer account record (e.g. CRM / Salesforce).",
+        primary_key="customer_id",
+        fields={"customer_id": "string", "name": "string", "segment": "string", "status": "string"},
+    ),
+    "Invoice": SemanticEntity(
+        entity_name="Invoice",
+        description="Financial invoice header record.",
+        primary_key="invoice_id",
+        fields={"invoice_id": "string", "customer_id": "string", "amount": "number", "currency": "string", "status": "string"},
+        sensitive_fields=frozenset({"bank_account", "tax_id"}),
+    ),
+}

@@ -1,0 +1,15 @@
+{
+  "connector_id": "servicenow",
+  "entities": {
+    "Incident": {
+      "incident_id": ["sys_id", "incident_id"],
+      "number": ["number"],
+      "title": ["short_description", "title"],
+      "description": ["description"],
+      "status": ["state", "status"],
+      "priority": ["priority"],
+      "requester_id": ["caller_id", "requester_id"],
+      "assigned_to": ["assigned_to"]
+    }
+  }
+}
