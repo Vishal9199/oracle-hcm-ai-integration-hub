@@ -72,7 +72,24 @@ async def test_control_plane_api_and_rahul_onboarding_demo():
         assert ev["tool_selection_accuracy"] == 1.0
 
         dash = (await client.get("/dashboard")).json()
-        assert dash["connected_systems"] == 3 and dash["published_tools"] == 7
+        assert dash["connected_systems"] == 3 and dash["published_tools"] == 10
 
         ver = (await client.get("/audit/verify")).json()
         assert ver["integrity_ok"] is True
+
+        # Live Settings (read & patch — zero secrets leaked!)
+        st = (await client.get("/settings")).json()
+        assert "runtime" in st and "password" not in str(st).lower()
+        upd = (await client.patch("/settings", json={"tenant_id": "acme", "execution_mode": "SHADOW"})).json()
+        assert upd["tenant"]["execution_mode"] == "SHADOW"
+        await client.patch("/settings", json={"tenant_id": "acme", "execution_mode": "LIVE"})
+
+        # Dynamic Tenant creation
+        t_resp = await client.post("/tenants", json={"tenant_id": "northstar", "name": "Northstar Health", "environment": "SIT"})
+        assert t_resp.status_code == 201
+        assert any(t["tenant_id"] == "northstar" for t in (await client.get("/tenants")).json())
+
+        # Deep health & traces endpoint
+        dh = (await client.get("/health?deep=true")).json()
+        assert dh["connectorHealth"] and "oracle_hcm" in dh["connectorHealth"]
+        assert isinstance((await client.get("/traces")).json(), list)

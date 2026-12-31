@@ -21,20 +21,25 @@
   main{flex:1;display:flex;flex-direction:column;overflow:hidden}
   header{padding:14px 24px;border-bottom:1px solid var(--border);background:var(--side);display:flex;justify-content:space-between;align-items:center}
   header h2{margin:0;font-size:16px}
-  .actions{display:flex;gap:8px}
-  button.btn{padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;font-size:12.5px;font-weight:600}
+  .actions{display:flex;gap:8px;align-items:center}
+  button.btn{padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;font-size:12.5px;font-weight:600}
+  button.btn:hover{border-color:var(--accent)}
   button.btn-primary{background:linear-gradient(135deg,var(--accent2),var(--accent));border:none;color:#fff}
+  button.btn-ok{background:var(--ok);border:none;color:#052e16}
+  button.btn-err{background:var(--err);border:none;color:#fff}
+  input,select{background:#0b1322;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px}
   section{flex:1;overflow-y:auto;padding:22px 24px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-bottom:20px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:14px;margin-bottom:20px}
   .kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
-  .kpi .lbl{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
-  .kpi .val{font-size:26px;font-weight:700;margin-top:6px;color:var(--accent)}
+  .kpi .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+  .kpi .val{font-size:25px;font-weight:700;margin-top:6px;color:var(--accent)}
   .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px}
-  pre{background:#070c16;border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;font-size:12px;color:#c7d9f8;max-height:460px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+  pre{background:#070c16;border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;font-size:12px;color:#c7d9f8;max-height:420px;margin:0}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left}
   th{color:var(--muted)}
-  .badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--border)}
+  .badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid var(--border)}
   .ok{color:var(--ok);border-color:var(--ok)}
   .warn{color:var(--warn);border-color:var(--warn)}
   .err{color:var(--err);border-color:var(--err)}
@@ -49,24 +54,27 @@
   <header>
     <h2 id="page-title">Dashboard</h2>
     <div class="actions">
+      <span id="mode-pill" class="badge ok">LOADING</span>
       <button class="btn" onclick="runEvals()">Run Evals</button>
       <button class="btn" onclick="runRedTeam()">Run Red-Team</button>
-      <button class="btn btn-primary" onclick="runDemo()">Run Rahul's Onboarding Demo</button>
+      <button class="btn btn-primary" onclick="openExecuteTab()">Execute Live Action</button>
     </div>
   </header>
   <section id="content"></section>
 </main>
 <script>
 const PAGES = [
-  ['dashboard','Dashboard'], ['tenants','Tenants'], ['connectors','Connectors'],
-  ['capabilities','Capabilities'], ['tools','Tools'], ['policies','Policies'],
-  ['approvals','Approvals'], ['transactions','Transactions'], ['agent_runs','Agent Runs'],
-  ['evaluations','Evaluations'], ['audit','Audit'], ['health','Health'], ['settings','Settings']
+  ['dashboard','Dashboard'], ['execute','Live Action Runner'], ['tenants','Tenants'],
+  ['connectors','Connectors'], ['capabilities','Capabilities'], ['tools','Tools'],
+  ['policies','Policies'], ['approvals','Approvals'], ['transactions','Transactions'],
+  ['traces','Traces'], ['evaluations','Evaluations'], ['audit','Audit'],
+  ['health','Health'], ['settings','Settings']
 ];
 let currentPage = 'dashboard';
 const nav = document.getElementById('nav');
 PAGES.forEach(([id, label]) => {
   const b = document.createElement('button');
+  b.id = 'nav-' + id;
   b.className = 'nav-btn' + (id === currentPage ? ' active' : '');
   b.textContent = label;
   b.onclick = () => loadPage(id, label, b);
@@ -74,11 +82,19 @@ PAGES.forEach(([id, label]) => {
 });
 
 async function getJson(url){ const r = await fetch(url); return r.json(); }
-function renderTable(rows, cols){
-  if(!rows || !rows.length) return '<div class="panel">No records yet. Click <b>Run Rahul\'s Onboarding Demo</b> above to generate governed multi-system transactions.</div>';
-  const head = cols.map(c => `<th>${c}</th>`).join('');
-  const body = rows.map(r => '<tr>' + cols.map(c => `<td>${typeof r[c]==='object' ? JSON.stringify(r[c]) : (r[c]??'—')}</td>`).join('') + '</tr>').join('');
+function renderTable(rows, cols, extraColFn){
+  if(!rows || !rows.length) return '<div class="panel">No records yet. Use <b>Live Action Runner</b> to execute a real governed call.</div>';
+  const head = cols.map(c => `<th>${c}</th>`).join('') + (extraColFn ? '<th>Actions</th>' : '');
+  const body = rows.map(r => '<tr>' + cols.map(c => `<td>${typeof r[c]==='object' ? JSON.stringify(r[c]) : (r[c]??'—')}</td>`).join('') + (extraColFn ? `<td>${extraColFn(r)}</td>` : '') + '</tr>').join('');
   return `<div class="panel" style="overflow-x:auto"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function openExecuteTab(){ loadPage('execute','Live Action Runner', document.getElementById('nav-execute')); }
+
+async function loadHeaderPill(){
+  const h = await getJson('/health');
+  const pill = document.getElementById('mode-pill');
+  pill.textContent = (h.hcmMode || 'unknown').toUpperCase();
+  pill.className = 'badge ' + (h.hcmMode === 'oracle' ? 'ok' : 'warn');
 }
 
 async function loadPage(id, label, btn){
@@ -90,17 +106,45 @@ async function loadPage(id, label, btn){
   if(id === 'dashboard'){
     const d = await getJson('/dashboard');
     el.innerHTML = `<div class="grid">
+      <div class="kpi"><div class="lbl">Active Mode</div><div class="val">${(d.hcm_mode||'').toUpperCase()}</div></div>
       <div class="kpi"><div class="lbl">Connected Systems</div><div class="val">${d.connected_systems}</div></div>
       <div class="kpi"><div class="lbl">Published Tools</div><div class="val">${d.published_tools}</div></div>
+      <div class="kpi"><div class="lbl">Transactions</div><div class="val">${d.total_transactions}</div></div>
       <div class="kpi"><div class="lbl">Pending Approvals</div><div class="val">${d.pending_approvals}</div></div>
-      <div class="kpi"><div class="lbl">Failed Transactions</div><div class="val">${d.failed_transactions}</div></div>
       <div class="kpi"><div class="lbl">Policy Denials</div><div class="val">${d.policy_denials}</div></div>
-      <div class="kpi"><div class="lbl">Agent Success Rate</div><div class="val">${d.agent_success_rate_pct}%</div></div>
-      <div class="kpi"><div class="lbl">Evaluation Score</div><div class="val">${d.evaluation_score_pct}%</div></div>
-      <div class="kpi"><div class="lbl">Security Score</div><div class="val">${d.security_score_pct}%</div></div>
-    </div><div class="panel"><b>Control Plane Workflow:</b> User/Agent → Intent → Plan → Semantic Discovery → Policy → Risk → Approval → Execution → Verification/Reconciliation → Transaction Journal → Tamper-Aware Audit Trail</div>`;
+      <div class="kpi"><div class="lbl">Success Rate</div><div class="val">${d.agent_success_rate_pct}%</div></div>
+      <div class="kpi"><div class="lbl">Audit Events</div><div class="val">${d.total_audit_events}</div></div>
+    </div><div class="panel"><b>Governed Execution Path:</b> Caller → Risk Engine → Policy Engine → Approval Gate → Real Connector (Oracle Fusion HCM) → Transaction Journal (SQLite/PostgreSQL) → SHA-256 Hash-Chained Audit Trail</div>`;
+  } else if(id === 'execute'){
+    el.innerHTML = `<div class="panel">
+      <h3>Execute Real Governed Action</h3>
+      <div class="row">
+        <select id="ex-role"><option value="admin">role: admin</option><option value="manager">role: manager</option><option value="employee">role: employee</option></select>
+        <input id="ex-caller-ref" value="100001" placeholder="Caller Employee Ref" style="width:140px" />
+        <select id="ex-tool">
+          <option value="get_employee">get_employee (Oracle HCM READ)</option>
+          <option value="get_assignment">get_assignment (Oracle HCM READ)</option>
+          <option value="get_leave_balance">get_leave_balance (Oracle HCM READ)</option>
+          <option value="get_goals">get_goals (Oracle HCM READ)</option>
+          <option value="get_learning_records">get_learning_records (Oracle HCM READ)</option>
+          <option value="get_documents">get_documents (Oracle HCM READ)</option>
+          <option value="create_leave">create_leave (WRITE - approval gated)</option>
+        </select>
+        <input id="ex-emp" placeholder="Target PersonNumber (e.g. 5514)" style="width:200px" />
+        <input id="ex-date" placeholder="Effective Date (optional)" style="width:170px" />
+        <select id="ex-mode"><option value="LIVE">LIVE</option><option value="DRY_RUN">DRY_RUN</option><option value="SHADOW">SHADOW</option></select>
+        <button class="btn btn-primary" onclick="runLiveAction()">Execute</button>
+      </div>
+      <pre id="ex-out">{ "hint": "Enter a real PersonNumber (e.g. 5514) and click Execute" }</pre>
+    </div>`;
   } else if(id === 'tenants'){
-    el.innerHTML = renderTable(await getJson('/tenants'), ['tenant_id','name','environment','status','execution_mode']);
+    const rows = await getJson('/tenants');
+    el.innerHTML = `<div class="panel"><div class="row">
+      <input id="t-id" placeholder="tenant_id (e.g. acme-eu)" />
+      <input id="t-name" placeholder="Organization Name" />
+      <select id="t-env"><option>DEV</option><option>SIT</option><option>UAT</option><option>PROD</option></select>
+      <button class="btn btn-primary" onclick="addTenant()">Create Tenant</button>
+    </div></div>` + renderTable(rows, ['tenant_id','name','environment','status','execution_mode']);
   } else if(id === 'connectors'){
     el.innerHTML = renderTable(await getJson('/connectors'), ['connector_id','vendor','display_name','supported_entities','is_mock']);
   } else if(id === 'capabilities'){
@@ -112,41 +156,90 @@ async function loadPage(id, label, btn){
     el.innerHTML = `<div class="panel"><pre>${JSON.stringify(await getJson('/policies'), null, 2)}</pre></div>`;
   } else if(id === 'approvals'){
     const rows = await getJson('/approvals');
-    el.innerHTML = renderTable(rows, ['approval_id','approval_type','status','requested_by','approved_by','expires_at']);
+    el.innerHTML = renderTable(rows, ['approval_id','approval_type','status','requested_by','approved_by','expires_at'], r =>
+      r.status === 'PENDING'
+        ? `<button class="btn btn-ok" onclick="decideApr('${r.approval_id}','approve')">Approve</button> <button class="btn btn-err" onclick="decideApr('${r.approval_id}','deny')">Deny</button>`
+        : `<span class="badge">${r.status}</span>`
+    );
   } else if(id === 'transactions'){
     el.innerHTML = renderTable(await getJson('/transactions'), ['transaction_id','action','connector','policy_result','risk_level','execution_status','verification_status','correlation_id']);
-  } else if(id === 'agent_runs'){
-    el.innerHTML = renderTable(await getJson('/agent/runs'), ['run_id','request','intent','systems','risk','steps']);
+  } else if(id === 'traces'){
+    el.innerHTML = renderTable(await getJson('/traces'), ['trace_id','tool','connector','policy_decision','latency_ms','result']);
   } else if(id === 'evaluations'){
     const rt = await fetch('/evals/red-team',{method:'POST'}).then(r=>r.json());
     el.innerHTML = `<div class="panel"><b>AI Red-Team Security Score:</b> <span class="badge ok">${rt.security_score_pct}% (${rt.passed}/${rt.total_attacks})</span></div>` + renderTable(rt.results, ['attack_id','category','severity','expected_behavior','actual_behavior','passed']);
   } else if(id === 'audit'){
     const ver = await getJson('/audit/verify');
-    el.innerHTML = `<div class="panel"><b>SHA-256 Chain Integrity:</b> <span class="badge ${ver.integrity_ok?'ok':'err'}">${ver.integrity_ok?'VERIFIED':'TAMPERED'} (${ver.total_events} events)</span></div>` + renderTable(await getJson('/audit'), ['event_id','event_type','actor_id','transaction_id','prev_hash','event_hash']);
+    el.innerHTML = `<div class="panel"><b>SHA-256 Chain Integrity:</b> <span class="badge ${ver.integrity_ok?'ok':'err'}">${ver.integrity_ok?'VERIFIED':'TAMPERED'} (${ver.total_events} persisted events)</span></div>` + renderTable(await getJson('/audit'), ['event_id','event_type','actor_id','transaction_id','prev_hash','event_hash']);
   } else if(id === 'health'){
-    el.innerHTML = `<div class="panel"><pre>${JSON.stringify(await getJson('/health'), null, 2)}</pre></div>`;
+    el.innerHTML = `<div class="panel"><pre>${JSON.stringify(await getJson('/health?deep=true'), null, 2)}</pre></div>`;
   } else if(id === 'settings'){
-    el.innerHTML = `<div class="panel"><b>Onboarding Checklist:</b><ol><li>Create tenant</li><li>Connect Oracle HCM / ServiceNow</li><li>Test authentication</li><li>Discover APIs & compile DRAFT capabilities</li><li>Review & publish tools</li><li>Configure policies & approval rules</li><li>Run Red-Team & SIT</li><li>Pilot in SHADOW mode</li><li>Cut over to PROD</li></ol></div>`;
+    const s = await getJson('/settings');
+    el.innerHTML = `
+      <div class="panel">
+        <h3>Tenant Execution Settings</h3>
+        <div class="row">
+          <label>Execution Mode:</label>
+          <select id="s-mode"><option ${s.tenant.execution_mode==='LIVE'?'selected':''}>LIVE</option><option ${s.tenant.execution_mode==='SHADOW'?'selected':''}>SHADOW</option><option ${s.tenant.execution_mode==='DRY_RUN'?'selected':''}>DRY_RUN</option></select>
+          <label>Environment:</label>
+          <select id="s-env"><option ${s.tenant.environment==='DEV'?'selected':''}>DEV</option><option ${s.tenant.environment==='SIT'?'selected':''}>SIT</option><option ${s.tenant.environment==='UAT'?'selected':''}>UAT</option><option ${s.tenant.environment==='PROD'?'selected':''}>PROD</option></select>
+          <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
+        </div>
+      </div>
+      <div class="panel"><h3>Live Runtime Configuration (Secrets Redacted)</h3><pre>${JSON.stringify(s.runtime, null, 2)}</pre></div>
+      <div class="panel"><h3>External System Readiness</h3><pre>${JSON.stringify(s.externalBackendReadiness, null, 2)}</pre></div>
+      <div class="panel"><h3>Active Customer Profile</h3><pre>${JSON.stringify(s.customerProfile, null, 2)}</pre></div>`;
   }
 }
 
+async function runLiveAction(){
+  const tool = document.getElementById('ex-tool').value;
+  const emp = document.getElementById('ex-emp').value.trim();
+  const dt = document.getElementById('ex-date').value.trim();
+  const args = { employee_id: emp };
+  if(dt) args.effective_date = dt;
+  if(tool === 'create_leave'){ args.leave_type='Annual Leave'; args.start_date=dt||'2027-08-02'; args.end_date=dt||'2027-08-02'; }
+  const res = await fetch('/agent/execute', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      tenant_id:'acme',
+      user_id: document.getElementById('ex-role').value + '.' + document.getElementById('ex-caller-ref').value,
+      role: document.getElementById('ex-role').value,
+      employee_ref: document.getElementById('ex-caller-ref').value,
+      tool_name: tool, arguments: args, mode: document.getElementById('ex-mode').value
+    })
+  });
+  document.getElementById('ex-out').textContent = JSON.stringify(await res.json(), null, 2);
+}
+async function decideApr(id, action){
+  await fetch(`/approvals/${id}/${action}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({actor_id:'hr.admin'})});
+  loadPage('approvals','Approvals');
+}
+async function addTenant(){
+  const id = document.getElementById('t-id').value.trim();
+  const name = document.getElementById('t-name').value.trim();
+  const env = document.getElementById('t-env').value;
+  if(!id || !name) return alert('Enter tenant_id and name');
+  await fetch('/tenants', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tenant_id:id, name, environment:env})});
+  loadPage('tenants','Tenants');
+}
+async function saveSettings(){
+  await fetch('/settings', {method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tenant_id:'acme', execution_mode:document.getElementById('s-mode').value, environment:document.getElementById('s-env').value})});
+  alert('Settings saved & audited.');
+  loadPage('settings','Settings');
+}
 async function compileApi(){
   const d = await fetch('/capabilities/compile',{method:'POST'}).then(r=>r.json());
-  alert(`Compiled ${d.compiled_count} DRAFT capabilities (review required before publish).`);
+  alert(`Compiled ${d.compiled_count} DRAFT capabilities.`);
   loadPage('capabilities','Capabilities');
 }
 async function runEvals(){
   const d = await fetch('/evals/run',{method:'POST'}).then(r=>r.json());
   document.getElementById('content').innerHTML = `<div class="panel"><h3>Functional Eval Metrics</h3><pre>${JSON.stringify(d,null,2)}</pre></div>`;
 }
-async function runRedTeam(){
-  loadPage('evaluations','Evaluations');
-}
-async function runDemo(){
-  const d = await fetch('/demo/onboarding',{method:'POST'}).then(r=>r.json());
-  document.getElementById('page-title').textContent = "Rahul's Onboarding — Multi-System Execution";
-  document.getElementById('content').innerHTML = `<div class="panel"><b>Demo Completed!</b> Correlation ID: <code>${d.correlation_id}</code> · Audit Integrity: <span class="badge ok">${d.audit_integrity_ok?'VERIFIED':'FAILED'}</span> · Events: ${d.audit_events_count}</div><div class="panel"><pre>${JSON.stringify(d,null,2)}</pre></div>`;
-}
+async function runRedTeam(){ loadPage('evaluations','Evaluations'); }
+
+loadHeaderPill();
 loadPage('dashboard','Dashboard');
 </script>
 </body>
