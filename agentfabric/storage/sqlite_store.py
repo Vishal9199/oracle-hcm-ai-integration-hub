@@ -8,10 +8,20 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
-from agentfabric.domain import Approval, AuditEvent, Capability, Tenant, Transaction
+from agentfabric.domain import Approval, AuditEvent, Capability, Connection, Policy, Tenant, Transaction
 
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS af_tenants (
+    tenant_id TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS af_connections (
+    tenant_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, connector_id)
+);
+CREATE TABLE IF NOT EXISTS af_policies (
     tenant_id TEXT PRIMARY KEY,
     payload_json TEXT NOT NULL
 );
@@ -72,6 +82,32 @@ class SQLiteControlPlaneStore:
         with sqlite3.connect(self.db_path) as conn:
             rows = conn.execute("SELECT payload_json FROM af_tenants").fetchall()
         return [Tenant.model_validate_json(r[0]) for r in rows]
+
+    def save_connection(self, connection: Connection) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_connections (tenant_id, connector_id, payload_json) VALUES (?, ?, ?)",
+                (connection.tenant_id, connection.connector_id, connection.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_connections(self) -> list[Connection]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute("SELECT payload_json FROM af_connections").fetchall()
+        return [Connection.model_validate_json(r[0]) for r in rows]
+
+    def save_policy(self, policy: Policy) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_policies (tenant_id, payload_json) VALUES (?, ?)",
+                (policy.tenant_id, policy.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_policies(self) -> list[Policy]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute("SELECT payload_json FROM af_policies").fetchall()
+        return [Policy.model_validate_json(r[0]) for r in rows]
 
     def save_capability(self, cap: Capability) -> None:
         with sqlite3.connect(self.db_path) as conn:

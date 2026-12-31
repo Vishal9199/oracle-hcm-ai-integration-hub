@@ -54,6 +54,7 @@
   <header>
     <h2 id="page-title">Dashboard</h2>
     <div class="actions">
+      <select id="active-tenant" title="Active Tenant Context" onchange="onTenantChange()"></select>
       <span id="mode-pill" class="badge ok">LOADING</span>
       <button class="btn" onclick="runEvals()">Run Evals</button>
       <button class="btn" onclick="runRedTeam()">Run Red-Team</button>
@@ -71,6 +72,7 @@ const PAGES = [
   ['health','Health'], ['settings','Settings']
 ];
 let currentPage = 'dashboard';
+let activeTenant = 'acme';
 const nav = document.getElementById('nav');
 PAGES.forEach(([id, label]) => {
   const b = document.createElement('button');
@@ -80,6 +82,22 @@ PAGES.forEach(([id, label]) => {
   b.onclick = () => loadPage(id, label, b);
   nav.appendChild(b);
 });
+
+async function refreshTenantSwitcher(){
+  const tenants = await getJson('/tenants');
+  const sel = document.getElementById('active-tenant');
+  const prev = activeTenant;
+  sel.innerHTML = tenants.map(t => `<option value="${esc(t.tenant_id)}">Tenant: ${esc(t.tenant_id)} (${esc(t.environment)})</option>`).join('');
+  if(tenants.some(t => t.tenant_id === prev)) sel.value = prev;
+  else if(tenants.length){ activeTenant = tenants[0].tenant_id; sel.value = activeTenant; }
+}
+function onTenantChange(){
+  activeTenant = document.getElementById('active-tenant').value;
+  loadHeaderPill();
+  const cur = PAGES.find(p => p[0] === currentPage);
+  loadPage(currentPage, cur ? cur[1] : 'Dashboard', document.getElementById('nav-' + currentPage));
+}
+function tq(){ return `tenant_id=${encodeURIComponent(activeTenant)}`; }
 
 function esc(val){
   const s = (val === null || val === undefined) ? '—' : (typeof val === 'object' ? JSON.stringify(val) : String(val));
@@ -95,7 +113,7 @@ function renderTable(rows, cols, extraColFn){
 function openExecuteTab(){ loadPage('execute','Live Action Runner', document.getElementById('nav-execute')); }
 
 async function loadHeaderPill(){
-  const h = await getJson('/health');
+  const h = await getJson(`/health?${tq()}`);
   const pill = document.getElementById('mode-pill');
   pill.textContent = (h.hcmMode || 'unknown').toUpperCase();
   pill.className = 'badge ' + (h.hcmMode === 'oracle' ? 'ok' : 'warn');
@@ -105,10 +123,10 @@ async function loadPage(id, label, btn){
   currentPage = id;
   document.querySelectorAll('.nav-btn').forEach(x => x.classList.remove('active'));
   if(btn) btn.classList.add('active');
-  document.getElementById('page-title').textContent = label;
+  document.getElementById('page-title').textContent = label + `  —  [${activeTenant}]`;
   const el = document.getElementById('content');
   if(id === 'dashboard'){
-    const d = await getJson('/dashboard');
+    const d = await getJson(`/dashboard?${tq()}`);
     el.innerHTML = `<div class="grid">
       <div class="kpi"><div class="lbl">Active Mode</div><div class="val">${esc((d.hcm_mode||'').toUpperCase())}</div></div>
       <div class="kpi"><div class="lbl">Connected Systems</div><div class="val">${esc(d.connected_systems)}</div></div>
@@ -151,7 +169,13 @@ async function loadPage(id, label, btn){
       <button class="btn btn-primary" onclick="addTenant()">Create Tenant</button>
     </div></div>` + renderTable(rows, ['tenant_id','name','environment','status','execution_mode']);
   } else if(id === 'connectors'){
-    el.innerHTML = renderTable(await getJson('/connectors'), ['connector_id','vendor','display_name','supported_entities','is_mock']);
+    const rows = await getJson(`/connectors?${tq()}`);
+    el.innerHTML = `<div class="panel"><h3>Configure Connection for Tenant '${esc(activeTenant)}'</h3><div class="row">
+      <select id="cn-id"><option value="oracle_hcm">oracle_hcm</option><option value="servicenow">servicenow</option><option value="oic_gen3">oic_gen3</option></select>
+      <input id="cn-url" placeholder="Base URL (e.g. https://...)" style="width:280px" />
+      <select id="cn-auth"><option value="oauth_jwt_assertion">oauth_jwt_assertion</option><option value="oauth_client_credentials">oauth_client_credentials</option><option value="basic">basic</option></select>
+      <button class="btn btn-primary" onclick="saveConnection()">Save Connection</button>
+    </div></div>` + renderTable(rows, ['connector_id','vendor','tenant_configured','tenant_base_url','supported_entities','is_mock']);
   } else if(id === 'capabilities'){
     const caps = await getJson('/capabilities');
     const nextMap = { DRAFT:'REVIEW', REVIEW:'APPROVED', APPROVED:'PUBLISHED', PUBLISHED:'DISABLED', DISABLED:'DRAFT' };
@@ -163,9 +187,9 @@ async function loadPage(id, label, btn){
   } else if(id === 'tools'){
     el.innerHTML = renderTable(await getJson('/tools'), ['name','connector','read_or_write','risk_level','approval_required','lifecycle_status']);
   } else if(id === 'policies'){
-    el.innerHTML = `<div class="panel"><pre>${esc(JSON.stringify(await getJson('/policies'), null, 2))}</pre></div>`;
+    el.innerHTML = `<div class="panel"><pre>${esc(JSON.stringify(await getJson(`/policies?${tq()}`), null, 2))}</pre></div>`;
   } else if(id === 'approvals'){
-    const rows = await getJson('/approvals');
+    const rows = await getJson(`/approvals?${tq()}`);
     el.innerHTML = `<div class="panel" id="apr-result" style="display:none"></div>` +
       renderTable(rows, ['approval_id','transaction_id','approval_type','status','requested_by','approved_by','expires_at'], r =>
         r.status === 'PENDING'
@@ -173,9 +197,9 @@ async function loadPage(id, label, btn){
           : `<span class="badge">${esc(r.status)}</span>`
       );
   } else if(id === 'transactions'){
-    el.innerHTML = renderTable(await getJson('/transactions'), ['transaction_id','action','connector','policy_result','risk_level','execution_status','verification_status','correlation_id','error']);
+    el.innerHTML = renderTable(await getJson(`/transactions?${tq()}`), ['transaction_id','action','connector','policy_result','risk_level','execution_status','verification_status','correlation_id','error']);
   } else if(id === 'traces'){
-    el.innerHTML = renderTable(await getJson('/traces'), ['trace_id','tool','connector','policy_decision','latency_ms','result']);
+    el.innerHTML = renderTable(await getJson(`/traces?${tq()}`), ['trace_id','tool','connector','policy_decision','latency_ms','result']);
   } else if(id === 'evaluations'){
     const ev = await getJson('/evaluations');
     const rt = (ev.red_team && ev.red_team.results) ? ev.red_team : await fetch('/evals/red-team',{method:'POST'}).then(r=>r.json());
@@ -183,11 +207,11 @@ async function loadPage(id, label, btn){
     el.innerHTML = fnHtml + `<div class="panel"><b>AI Red-Team Security Score:</b> <span class="badge ok">${esc(rt.security_score_pct)}% (${esc(rt.passed)}/${esc(rt.total_attacks)})</span></div>` + renderTable(rt.results, ['attack_id','category','severity','expected_behavior','actual_behavior','passed']);
   } else if(id === 'audit'){
     const ver = await getJson('/audit/verify');
-    el.innerHTML = `<div class="panel"><b>SHA-256 Chain Integrity:</b> <span class="badge ${ver.integrity_ok?'ok':'err'}">${ver.integrity_ok?'VERIFIED':'TAMPERED'} (${esc(ver.total_events)} persisted events)</span></div>` + renderTable(await getJson('/audit'), ['event_id','event_type','actor_id','transaction_id','prev_hash','event_hash']);
+    el.innerHTML = `<div class="panel"><b>SHA-256 Chain Integrity (global):</b> <span class="badge ${ver.integrity_ok?'ok':'err'}">${ver.integrity_ok?'VERIFIED':'TAMPERED'} (${esc(ver.total_events)} total events)</span></div>` + renderTable(await getJson(`/audit?${tq()}`), ['event_id','event_type','actor_id','transaction_id','prev_hash','event_hash']);
   } else if(id === 'health'){
-    el.innerHTML = `<div class="panel"><pre>${esc(JSON.stringify(await getJson('/health?deep=true'), null, 2))}</pre></div>`;
+    el.innerHTML = `<div class="panel"><pre>${esc(JSON.stringify(await getJson(`/health?deep=true&${tq()}`), null, 2))}</pre></div>`;
   } else if(id === 'settings'){
-    const s = await getJson('/settings');
+    const s = await getJson(`/settings?${tq()}`);
     el.innerHTML = `
       <div class="panel">
         <h3>Tenant Execution Settings</h3>
@@ -216,7 +240,7 @@ async function runLiveAction(){
   const res = await fetch('/agent/execute', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({
-      tenant_id:'acme',
+      tenant_id: activeTenant,
       user_id: document.getElementById('ex-role').value + '.' + document.getElementById('ex-caller-ref').value,
       role: document.getElementById('ex-role').value,
       employee_ref: document.getElementById('ex-caller-ref').value,
@@ -226,7 +250,7 @@ async function runLiveAction(){
   document.getElementById('ex-out').textContent = JSON.stringify(await res.json(), null, 2);
 }
 async function decideApr(id, action){
-  const r = await fetch(`/approvals/${encodeURIComponent(id)}/${action}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({actor_id:'hr.admin', auto_execute:true})});
+  const r = await fetch(`/approvals/${encodeURIComponent(id)}/${action}?${tq()}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({actor_id:'hr.admin', auto_execute:true})});
   const data = await r.json();
   await loadPage('approvals','Approvals');
   const box = document.getElementById('apr-result');
@@ -235,8 +259,17 @@ async function decideApr(id, action){
     box.innerHTML = `<b>Action '${esc(action)}' completed:</b><pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
   }
 }
+async function saveConnection(){
+  const cid = document.getElementById('cn-id').value;
+  const url = document.getElementById('cn-url').value.trim();
+  const auth = document.getElementById('cn-auth').value;
+  if(!url) return alert('Enter a base URL');
+  const r = await fetch(`/tenants/${encodeURIComponent(activeTenant)}/connections`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({connector_id:cid, base_url:url, auth_mode:auth})});
+  if(!r.ok) alert((await r.json()).detail);
+  loadPage('connectors','Connectors');
+}
 async function promoteCap(capId, target){
-  const r = await fetch(`/capabilities/${encodeURIComponent(capId)}/transition`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({target_status:target, actor_id:'admin'})});
+  const r = await fetch(`/capabilities/${encodeURIComponent(capId)}/transition`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({target_status:target, actor_id:'admin', tenant_id:activeTenant})});
   if(!r.ok) alert((await r.json()).detail);
   loadPage('capabilities','Capabilities');
 }
@@ -247,10 +280,11 @@ async function addTenant(){
   if(!id || !name) return alert('Enter tenant_id and name');
   const r = await fetch('/tenants', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tenant_id:id, name, environment:env})});
   if(!r.ok) alert((await r.json()).detail);
+  await refreshTenantSwitcher();
   loadPage('tenants','Tenants');
 }
 async function saveSettings(){
-  await fetch('/settings', {method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tenant_id:'acme', execution_mode:document.getElementById('s-mode').value, environment:document.getElementById('s-env').value})});
+  await fetch('/settings', {method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tenant_id:activeTenant, execution_mode:document.getElementById('s-mode').value, environment:document.getElementById('s-env').value})});
   alert('Settings saved & audited.');
   loadPage('settings','Settings');
 }
@@ -268,8 +302,7 @@ async function runRedTeam(){
   loadPage('evaluations','Evaluations', document.getElementById('nav-evaluations'));
 }
 
-loadHeaderPill();
-loadPage('dashboard','Dashboard');
+refreshTenantSwitcher().then(() => { loadHeaderPill(); loadPage('dashboard','Dashboard'); });
 </script>
 </body>
 </html>

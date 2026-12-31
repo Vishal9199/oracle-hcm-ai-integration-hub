@@ -137,9 +137,18 @@ class UpdateSettingsRequest(BaseModel):
     environment: Environment | None = None
 
 
+class CreateConnectionRequest(BaseModel):
+    connector_id: str
+    environment: Environment = Environment.DEV
+    base_url: str
+    auth_mode: str = "oauth_client_credentials"
+    secret_ref: str | None = None
+
+
 class CapabilityTransitionRequest(BaseModel):
     target_status: LifecycleStatus
     actor_id: str = "admin"
+    tenant_id: str = "acme"
     to_environment: Environment | None = None
     notes: str | None = None
 
@@ -199,10 +208,13 @@ class ControlPlaneState:
         self.connectors.register(OICOrchestrationConnector())
         self.connectors.register(ServiceNowConnector(is_mock=True))
 
-        self.connections: dict[str, Connection] = {
-            "oracle_hcm": Connection(connection_id="conn-oracle", tenant_id="acme", connector_id="oracle_hcm", base_url=oracle_base_url, auth_mode=os.environ.get("ORACLE_AUTH_MODE", "basic")),
-            "oic_gen3": Connection(connection_id="conn-oic", tenant_id="acme", connector_id="oic_gen3", base_url=os.environ.get("OIC_BASE_URL") or "not-configured"),
-            "servicenow": Connection(connection_id="conn-snow", tenant_id="acme", connector_id="servicenow", base_url=os.environ.get("SERVICENOW_BASE_URL") or "local-mock"),
+        # Per-tenant isolated connection map: tenant_id -> connector_id -> Connection
+        self.tenant_connections: dict[str, dict[str, Connection]] = {
+            "acme": {
+                "oracle_hcm": Connection(connection_id="conn-acme-oracle", tenant_id="acme", connector_id="oracle_hcm", base_url=oracle_base_url, auth_mode=os.environ.get("ORACLE_AUTH_MODE", "basic")),
+                "oic_gen3": Connection(connection_id="conn-acme-oic", tenant_id="acme", connector_id="oic_gen3", base_url=os.environ.get("OIC_BASE_URL") or "not-configured"),
+                "servicenow": Connection(connection_id="conn-acme-snow", tenant_id="acme", connector_id="servicenow", base_url=os.environ.get("SERVICENOW_BASE_URL") or "local-mock"),
+            }
         }
 
         self.cap_registry = CapabilityRegistry()
@@ -251,12 +263,29 @@ class ControlPlaneState:
         self._persisted_audit_count: int = 0
         self.hydrate_from_store()
 
+    def get_tenant_connection(self, tenant_id: str, connector_id: str) -> Connection:
+        conns = self.tenant_connections.get(tenant_id, {})
+        conn = conns.get(connector_id)
+        if not conn:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Tenant '{tenant_id}' has no configured connection for connector '{connector_id}'. Configure it under Connectors first.",
+            )
+        if conn.tenant_id != tenant_id:
+            raise HTTPException(status_code=403, detail="Cross-tenant connection access denied")
+        return conn
+
     def hydrate_from_store(self) -> None:
         if os.environ.get("AGENTFABRIC_USE_STUB") == "1":
             return
         for t in self.store.load_tenants():
             self.tenants[t.tenant_id] = t
             self.policies.setdefault(t.tenant_id, default_enterprise_policy(t.tenant_id))
+            self.tenant_connections.setdefault(t.tenant_id, {})
+        for c in self.store.load_connections():
+            self.tenant_connections.setdefault(c.tenant_id, {})[c.connector_id] = c
+        for p in self.store.load_policies():
+            self.policies[p.tenant_id] = p
         for cap in self.store.load_capabilities():
             self.cap_registry.register(cap)
         for apr in self.store.load_approvals():
@@ -300,24 +329,28 @@ async def console() -> str:
 
 
 @app.get("/health")
-async def health(deep: bool = Query(default=False)) -> dict[str, Any]:
+async def health(deep: bool = Query(default=False), tenant_id: str = "acme") -> dict[str, Any]:
     ok, err = state.audit.verify_chain()
     connector_health: dict[str, Any] = {}
     if deep:
-        for conn in state.connectors.list_connectors():
-            cid = conn.metadata.connector_id
-            hr = await conn.health_check(state.connections[cid])
-            connector_health[cid] = hr.model_dump(mode="json")
+        for cid, tc in state.tenant_connections.get(tenant_id, {}).items():
+            try:
+                hr = await state.connectors.get(cid).health_check(tc)
+                connector_health[cid] = hr.model_dump(mode="json")
+            except KeyError:
+                pass
     return {
         "status": "healthy" if ok else "degraded",
         "product": "AgentFabric",
-        "version": "1.1.0",
+        "version": "1.2.0-multitenant",
+        "tenantId": tenant_id,
         "hcmMode": state.hcm_mode,
         "oracleTarget": state.oracle_base_url,
         "authMode": os.environ.get("ORACLE_AUTH_MODE", "basic") if state.hcm_mode == "oracle" else "mock_oauth2",
+        "tenantCount": len(state.tenants),
         "connectors": len(state.connectors.list_connectors()),
         "publishedTools": len(state.tool_registry.list_callable_tools()),
-        "persistedTransactions": len(state.journal.list_transactions(tenant_id="acme")),
+        "persistedTransactions": len(state.journal.list_transactions(tenant_id=tenant_id)),
         "auditIntegrityOk": ok,
         "auditError": err,
         "connectorHealth": connector_health if deep else None,
@@ -415,16 +448,69 @@ async def create_tenant(
         raise HTTPException(status_code=409, detail=f"Tenant '{req.tenant_id}' already exists")
     tenant = Tenant(tenant_id=req.tenant_id, name=req.name, environment=req.environment, execution_mode=req.execution_mode)
     state.tenants[req.tenant_id] = tenant
-    state.policies[req.tenant_id] = default_enterprise_policy(req.tenant_id)
+    policy = default_enterprise_policy(req.tenant_id)
+    state.policies[req.tenant_id] = policy
+    state.tenant_connections.setdefault(req.tenant_id, {})
     state.store.save_tenant(tenant)
+    state.store.save_policy(policy)
     state.audit.record(tenant_id=req.tenant_id, event_type="tenant_created", actor_id="admin", details={"name": req.name})
     state.flush_new_audit()
     return tenant.model_dump(mode="json")
 
 
+@app.get("/tenants/{tenant_id}/connections")
+async def list_tenant_connections(tenant_id: str) -> list[dict[str, Any]]:
+    if tenant_id not in state.tenants:
+        raise HTTPException(status_code=404, detail=f"Unknown tenant '{tenant_id}'")
+    return [c.model_dump(mode="json") for c in state.tenant_connections.get(tenant_id, {}).values()]
+
+
+@app.post("/tenants/{tenant_id}/connections", status_code=201)
+async def upsert_tenant_connection(
+    tenant_id: str,
+    req: CreateConnectionRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _verify_bearer_if_required(authorization)
+    if tenant_id not in state.tenants:
+        raise HTTPException(status_code=404, detail=f"Unknown tenant '{tenant_id}'")
+    try:
+        state.connectors.get(req.connector_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    conn = Connection(
+        connection_id=f"conn-{tenant_id}-{req.connector_id}",
+        tenant_id=tenant_id,
+        connector_id=req.connector_id,
+        environment=req.environment,
+        base_url=req.base_url,
+        auth_mode=req.auth_mode,
+        secret_ref=req.secret_ref,
+    )
+    state.tenant_connections.setdefault(tenant_id, {})[req.connector_id] = conn
+    state.store.save_connection(conn)
+    state.audit.record(
+        tenant_id=tenant_id,
+        event_type="connection_configured",
+        actor_id="admin",
+        details={"connector_id": req.connector_id, "base_url": req.base_url, "auth_mode": req.auth_mode},
+    )
+    state.flush_new_audit()
+    return conn.model_dump(mode="json")
+
+
 @app.get("/connectors")
-async def list_connectors() -> list[dict[str, Any]]:
-    return [c.metadata.model_dump(mode="json") for c in state.connectors.list_connectors()]
+async def list_connectors(tenant_id: str = "acme") -> list[dict[str, Any]]:
+    configured = state.tenant_connections.get(tenant_id, {})
+    rows: list[dict[str, Any]] = []
+    for c in state.connectors.list_connectors():
+        meta = c.metadata.model_dump(mode="json")
+        tc = configured.get(c.metadata.connector_id)
+        meta["tenant_id"] = tenant_id
+        meta["tenant_configured"] = tc is not None
+        meta["tenant_base_url"] = tc.base_url if tc else "not configured"
+        rows.append(meta)
+    return rows
 
 
 @app.get("/capabilities")
@@ -455,7 +541,7 @@ async def transition_capability(capability_id: str, req: CapabilityTransitionReq
         )
         state.store.save_capability(updated)
         state.audit.record(
-            tenant_id="acme",
+            tenant_id=req.tenant_id,
             event_type="capability_transitioned",
             actor_id=req.actor_id,
             details={"capability_id": capability_id, "new_status": updated.lifecycle_status.value},
@@ -472,7 +558,10 @@ async def list_tools() -> list[dict[str, Any]]:
 
 
 @app.get("/policies")
-async def list_policies() -> list[dict[str, Any]]:
+async def list_policies(tenant_id: str | None = None) -> list[dict[str, Any]]:
+    if tenant_id:
+        p = state.policies.get(tenant_id)
+        return [p.model_dump(mode="json")] if p else []
     return [p.model_dump(mode="json") for p in state.policies.values()]
 
 
@@ -535,7 +624,7 @@ async def approve(
                 agent_id="approval-resume",
                 policy=state.policies[tenant.tenant_id],
                 tool=tool,
-                connection=state.connections[tool.connector],
+                connection=state.get_tenant_connection(tenant.tenant_id, tool.connector),
                 arguments=pending["arguments"],
                 approval_id=approval_id,
                 mode=ExecutionMode(pending.get("mode", "LIVE")),
@@ -628,8 +717,9 @@ async def verify_audit() -> dict[str, Any]:
 
 
 @app.get("/traces")
-async def list_traces() -> list[dict[str, Any]]:
-    return list(reversed(state.traces[-100:]))
+async def list_traces(tenant_id: str | None = None) -> list[dict[str, Any]]:
+    rows = [t for t in state.traces if not tenant_id or t.get("tenant_id") == tenant_id]
+    return list(reversed(rows[-100:]))
 
 
 @app.get("/evaluations")
@@ -638,8 +728,9 @@ async def get_evaluations() -> dict[str, Any]:
 
 
 @app.get("/agent/runs")
-async def list_agent_runs() -> list[dict[str, Any]]:
-    return list(reversed(state.agent_runs[-100:]))
+async def list_agent_runs(tenant_id: str | None = None) -> list[dict[str, Any]]:
+    rows = [r for r in state.agent_runs if not tenant_id or r.get("tenant_id") == tenant_id]
+    return list(reversed(rows[-100:]))
 
 
 @app.post("/agent/plan")
@@ -649,7 +740,7 @@ async def agent_plan(req: PlanRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Unknown tenant")
     ident = _build_identity(req.tenant_id, req.user_id, req.role, req.employee_ref)
     plan = state.planner.plan(tenant=tenant, identity=ident, agent_id="agentfabric-copilot", request_text=req.request)
-    state.agent_runs.append({"run_id": plan.plan_id, "request": req.request, "intent": plan.intent, "systems": plan.systems_involved, "risk": plan.estimated_risk.value, "steps": len(plan.steps)})
+    state.agent_runs.append({"run_id": plan.plan_id, "tenant_id": req.tenant_id, "request": req.request, "intent": plan.intent, "systems": plan.systems_involved, "risk": plan.estimated_risk.value, "steps": len(plan.steps)})
     return plan.model_dump(mode="json")
 
 
@@ -694,7 +785,7 @@ async def agent_execute(
         agent_id="agentfabric-copilot",
         policy=state.policies[req.tenant_id],
         tool=tool,
-        connection=state.connections[tool.connector],
+        connection=state.get_tenant_connection(req.tenant_id, tool.connector),
         arguments=req.arguments,
         approval_id=req.approval_id,
         mode=exec_mode,
@@ -761,16 +852,16 @@ async def run_rahul_onboarding_demo() -> dict[str, Any]:
     executed_steps: list[dict[str, Any]] = []
     target = "100100" if state.hcm_mode != "oracle" else os.environ.get("DEFAULT_TEST_PERSON_NUMBER", "100100")
 
-    r_emp = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["get_employee"], connection=state.connections["oracle_hcm"], arguments={"employee_id": target}, correlation_id=corr)
+    r_emp = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["get_employee"], connection=state.get_tenant_connection("acme", "oracle_hcm"), arguments={"employee_id": target}, correlation_id=corr)
     executed_steps.append(r_emp.model_dump(mode="json"))
-    r_asg = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["get_assignment"], connection=state.connections["oracle_hcm"], arguments={"employee_id": target, "effective_date": "2027-01-15"}, correlation_id=corr)
+    r_asg = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["get_assignment"], connection=state.get_tenant_connection("acme", "oracle_hcm"), arguments={"employee_id": target, "effective_date": "2027-01-15"}, correlation_id=corr)
     executed_steps.append(r_asg.model_dump(mode="json"))
     snow_args = {"title": "Onboarding laptop & VPN access for Rahul", "priority": "2", "requester_id": target}
-    r_gate = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.connections["servicenow"], arguments=snow_args, correlation_id=corr, idempotency_key=f"{corr}-laptop")
+    r_gate = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.get_tenant_connection("acme", "servicenow"), arguments=snow_args, correlation_id=corr, idempotency_key=f"{corr}-laptop")
     executed_steps.append(r_gate.model_dump(mode="json"))
     state.approvals.approve(r_gate.approval_id, tenant_id="acme", approver_id="priya.nair")  # type: ignore[arg-type]
     state.audit.record(tenant_id="acme", event_type="approval_granted", actor_id="priya.nair", transaction_id=r_gate.transaction_id, correlation_id=corr, details={"approval_id": r_gate.approval_id})
-    r_snow = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.connections["servicenow"], arguments=snow_args, approval_id=r_gate.approval_id, correlation_id=corr, idempotency_key=f"{corr}-laptop", resume_transaction_id=r_gate.transaction_id)
+    r_snow = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.get_tenant_connection("acme", "servicenow"), arguments=snow_args, approval_id=r_gate.approval_id, correlation_id=corr, idempotency_key=f"{corr}-laptop", resume_transaction_id=r_gate.transaction_id)
     executed_steps.append(r_snow.model_dump(mode="json"))
     state.flush_new_audit()
     ok, err = state.audit.verify_chain()
