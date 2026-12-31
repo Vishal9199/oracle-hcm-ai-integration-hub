@@ -116,7 +116,11 @@ async def _call_mcp(
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "healthy", "service": "demo-ui"}
+    return {
+        "status": "healthy",
+        "service": "demo-ui",
+        "hcmMode": os.environ.get("HCM_MODE", "mock"),
+    }
 
 
 @app.post("/api/chat")
@@ -244,26 +248,28 @@ HTML_PAGE = """<!DOCTYPE html>
     <span>Live MCP Streamable HTTP (:8003/mcp/) → OIC-style Orchestration (:8002) → Oracle HCM / Mock (:8001)</span>
   </div>
   <div class="controls">
+    <span id="mode-badge" style="font-size:11px;font-weight:700;padding:4px 8px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);">LOADING</span>
+    <input id="emp-id" placeholder="Employee ID" title="Target PersonNumber for quick chips" style="width:120px;" />
     <select id="persona" title="Authenticated Caller Persona">
       <option value="100100">Employee: 100100 (Aarav Sharma)</option>
       <option value="100010">Manager: 100010 (Priya Nair)</option>
       <option value="100001">HR Admin: 100001 (Meera Kulkarni)</option>
     </select>
-    <button class="btn-warn" onclick="inject503()">Inject 503 (x1)</button>
+    <button id="btn-fault" class="btn-warn" onclick="inject503()">Inject 503 (x1)</button>
   </div>
 </header>
 <main>
   <section class="chat-col">
     <div class="chips">
-      <button class="chip" onclick="sendPreset('What department am I in on 2026-12-28?')">2026 Dept (Finance)</button>
-      <button class="chip" onclick="sendPreset('What department am I in on 2027-01-15?')">2027 Dept (IT)</button>
-      <button class="chip" onclick="sendPreset('Show my employee profile')">Profile</button>
-      <button class="chip" onclick="sendPreset('Show my leave balance')">Leave Balance</button>
-      <button class="chip" onclick="sendPreset('Apply annual leave from 2027-06-02 to 2027-06-03')">Apply Leave (2-step)</button>
-      <button class="chip" onclick="sendPreset('Show my goals')">Goals</button>
-      <button class="chip" onclick="sendPreset('Show my learning courses')">Learning</button>
-      <button class="chip" onclick="sendPreset('Show my documents')">Documents</button>
-      <button class="chip" onclick="sendPreset('Show profile for employee 100105')">403 AuthZ Demo</button>
+      <button class="chip" onclick="sendChip('dept2026')">2026 Dept</button>
+      <button class="chip" onclick="sendChip('dept2027')">2027 Dept</button>
+      <button class="chip" onclick="sendChip('profile')">Profile</button>
+      <button class="chip" onclick="sendChip('leave')">Leave Balance</button>
+      <button class="chip" onclick="sendChip('applyLeave')">Apply Leave (2-step)</button>
+      <button class="chip" onclick="sendChip('goals')">Goals</button>
+      <button class="chip" onclick="sendChip('learning')">Learning</button>
+      <button class="chip" onclick="sendChip('docs')">Documents</button>
+      <button id="chip-403" class="chip" onclick="sendPreset('Show profile for employee 100105')">403 AuthZ Demo</button>
     </div>
     <div id="messages" class="messages">
       <div class="msg bot">Connected to the real <b>FastMCP Server</b>. Choose a persona above and click any chip or type a natural-language request to watch live MCP tool discovery, semantic mapping, RBAC, retries, and 2-step leave confirmation.</div>
@@ -303,6 +309,43 @@ HTML_PAGE = """<!DOCTYPE html>
 </main>
 <script>
 const msgs = document.getElementById('messages');
+const empInput = document.getElementById('emp-id');
+const personaSel = document.getElementById('persona');
+let activeMode = 'mock';
+
+fetch('/health').then(r => r.json()).then(h => {
+  activeMode = (h.hcmMode || 'mock').toLowerCase();
+  const badge = document.getElementById('mode-badge');
+  badge.textContent = activeMode.toUpperCase();
+  if (activeMode === 'oracle') {
+    badge.style.borderColor = '#22c55e';
+    badge.style.color = '#22c55e';
+    personaSel.value = '100001'; // Default to HR Admin role for broad dev-pod read access
+    empInput.placeholder = 'PersonNumber';
+    document.getElementById('btn-fault').style.display = 'none';
+    document.getElementById('chip-403').style.display = 'none';
+  } else {
+    empInput.value = '100100';
+  }
+}).catch(() => {});
+
+function sendChip(kind) {
+  const target = (empInput.value || '').trim();
+  const who = target ? `employee ${target}` : 'my';
+  const whoFor = target ? `for employee ${target}` : '';
+  const map = {
+    dept2026: target ? `Show assignment for employee ${target} on 2026-12-28` : 'What department am I in on 2026-12-28?',
+    dept2027: target ? `Show assignment for employee ${target} on 2027-01-15` : 'What department am I in on 2027-01-15?',
+    profile: target ? `Show profile for employee ${target}` : 'Show my employee profile',
+    leave: target ? `Show leave balance for employee ${target}` : 'Show my leave balance',
+    applyLeave: target ? `Apply annual leave for employee ${target} from 2027-06-02 to 2027-06-03` : 'Apply annual leave from 2027-06-02 to 2027-06-03',
+    goals: target ? `Show goals for employee ${target}` : 'Show my goals',
+    learning: target ? `Show learning records for employee ${target}` : 'Show my learning courses',
+    docs: target ? `Show documents for employee ${target}` : 'Show my documents',
+  };
+  sendPreset(map[kind] || `Show profile ${whoFor}`.trim());
+}
+
 function addMsg(html, cls='bot') {
   const d = document.createElement('div');
   d.className = 'msg ' + cls;
