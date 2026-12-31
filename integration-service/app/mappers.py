@@ -3,6 +3,14 @@
 from typing import Any
 
 
+def _pick(item: dict[str, Any], *keys: str) -> Any:
+    """Returns the first present non-None value (handles real Fusion vs mock key casing)."""
+    for k in keys:
+        if k in item and item[k] is not None:
+            return item[k]
+    return None
+
+
 def map_employee_profile(
     worker: dict[str, Any],
     work_relationships: list[dict[str, Any]],
@@ -21,15 +29,15 @@ def map_employee_profile(
         "firstName": worker.get("FirstName"),
         "lastName": worker.get("LastName"),
         "workEmail": worker.get("WorkEmail"),
-        "country": worker.get("Country"),
-        "hireDate": worker.get("HireDate"),
+        "country": _pick(worker, "Country", "CountryOfBirth") or primary_wr.get("LegislationCode"),
+        "hireDate": _pick(worker, "HireDate") or primary_wr.get("StartDate"),
         "legalEmployerName": primary_wr.get("LegalEmployerName"),
         "workerType": primary_wr.get("WorkerType"),
         "assignmentNumber": primary_asg.get("AssignmentNumber"),
-        "assignmentStatus": primary_asg.get("AssignmentStatusType"),
+        "assignmentStatus": _pick(primary_asg, "AssignmentStatusType", "AssignmentStatusTypeCode"),
         "departmentName": primary_asg.get("DepartmentName"),
-        "jobName": primary_asg.get("JobName"),
-        "locationName": primary_asg.get("LocationName"),
+        "jobName": _pick(primary_asg, "JobName", "JobCode", "AssignmentName"),
+        "locationName": _pick(primary_asg, "LocationName", "LocationCode"),
         "businessUnitName": primary_asg.get("BusinessUnitName"),
         "managerName": primary_asg.get("ManagerName"),
         "managerPersonNumber": primary_asg.get("ManagerPersonNumber"),
@@ -53,10 +61,10 @@ def map_assignment(
         "displayName": worker.get("DisplayName"),
         "assignmentId": assignment.get("AssignmentId"),
         "assignmentNumber": assignment.get("AssignmentNumber"),
-        "assignmentStatus": assignment.get("AssignmentStatusType"),
+        "assignmentStatus": _pick(assignment, "AssignmentStatusType", "AssignmentStatusTypeCode"),
         "departmentName": assignment.get("DepartmentName"),
-        "jobName": assignment.get("JobName"),
-        "locationName": assignment.get("LocationName"),
+        "jobName": _pick(assignment, "JobName", "JobCode", "AssignmentName"),
+        "locationName": _pick(assignment, "LocationName", "LocationCode"),
         "businessUnitName": assignment.get("BusinessUnitName"),
         "managerName": assignment.get("ManagerName"),
         "managerPersonNumber": assignment.get("ManagerPersonNumber"),
@@ -70,27 +78,28 @@ def map_assignment(
 
 def map_absence(item: dict[str, Any]) -> dict[str, Any]:
     return {
-        "absenceEntryId": item.get("PersonAbsenceEntryId"),
-        "employeeNumber": item.get("PersonNumber"),
-        "absenceType": item.get("AbsenceType"),
-        "startDate": item.get("StartDate"),
-        "endDate": item.get("EndDate"),
-        "durationDays": item.get("DurationDays"),
-        "absenceStatus": item.get("AbsenceStatusCd"),
-        "approvalStatus": item.get("ApprovalStatusCd"),
-        "comments": item.get("Comments"),
-        "idempotencyKey": item.get("IdempotencyKey"),
+        "absenceEntryId": _pick(item, "PersonAbsenceEntryId", "personAbsenceEntryId", "absenceCaseId"),
+        "employeeNumber": _pick(item, "PersonNumber", "personNumber"),
+        "absenceType": _pick(item, "AbsenceType", "absenceType", "absenceTypeId"),
+        "startDate": _pick(item, "StartDate", "startDate"),
+        "endDate": _pick(item, "EndDate", "endDate"),
+        "durationDays": _pick(item, "DurationDays", "duration"),
+        "absenceStatus": _pick(item, "AbsenceStatusCd", "absenceStatusCd"),
+        "approvalStatus": _pick(item, "ApprovalStatusCd", "approvalStatusCd"),
+        "comments": _pick(item, "Comments", "comments"),
+        "idempotencyKey": _pick(item, "IdempotencyKey", "idempotencyKey"),
     }
 
 
 def map_balance(item: dict[str, Any]) -> dict[str, Any]:
     return {
-        "planName": item.get("PlanName"),
-        "absenceType": item.get("AbsenceType"),
-        "accruedDays": item.get("AccruedDays"),
+        "planName": _pick(item, "PlanName", "planName", "assignmentName", "planTypeCode"),
+        "absenceType": _pick(item, "AbsenceType", "planTypeCode"),
+        "accruedDays": _pick(item, "AccruedDays", "ceilingAmount"),
         "usedDays": item.get("UsedDays"),
-        "remainingDays": item.get("RemainingDays"),
-        "asOfDate": item.get("AsOfDate"),
+        "remainingDays": _pick(item, "RemainingDays", "balanceAsOfBalanceCalculationDate"),
+        "asOfDate": _pick(item, "AsOfDate", "balanceCalculationDate"),
+        "unit": item.get("planUnitOfMeasure"),
     }
 
 
@@ -99,22 +108,22 @@ def map_goal(item: dict[str, Any]) -> dict[str, Any]:
         "goalId": item.get("GoalId"),
         "goalName": item.get("GoalName"),
         "description": item.get("Description"),
-        "goalStatus": item.get("GoalStatus"),
+        "goalStatus": _pick(item, "GoalStatus", "StatusMeaning", "Status"),
         "percentComplete": item.get("PercentComplete"),
         "targetCompletionDate": item.get("TargetCompletionDate"),
-        "reviewPeriod": item.get("ReviewPeriod"),
+        "reviewPeriod": _pick(item, "ReviewPeriod", "ReviewPeriodId"),
     }
 
 
 def map_learning(item: dict[str, Any]) -> dict[str, Any]:
     return {
-        "learningRecordId": item.get("LearnerLearningRecordId"),
-        "courseNumber": item.get("CourseNumber"),
-        "courseTitle": item.get("CourseTitle"),
-        "assignmentType": item.get("AssignmentType"),
-        "completionStatus": item.get("CompletionStatus"),
-        "dueDate": item.get("DueDate"),
-        "completedDate": item.get("CompletedDate"),
+        "learningRecordId": _pick(item, "LearnerLearningRecordId", "assignmentRecordId"),
+        "courseNumber": _pick(item, "CourseNumber", "assignmentRecordNumber"),
+        "courseTitle": _pick(item, "CourseTitle", "assignmentTypeMeaning"),
+        "assignmentType": _pick(item, "AssignmentType", "assignmentTypeMeaning", "assignmentType"),
+        "completionStatus": _pick(item, "CompletionStatus", "assignmentStatusMeaning", "assignmentStatus"),
+        "dueDate": _pick(item, "DueDate", "assignmentDueDate"),
+        "completedDate": _pick(item, "CompletedDate", "assignmentLastModifiedDate"),
     }
 
 
@@ -124,8 +133,8 @@ def map_document(item: dict[str, Any]) -> dict[str, Any]:
         "documentCode": item.get("DocumentCode"),
         "documentType": item.get("DocumentType"),
         "documentName": item.get("DocumentName"),
-        "country": item.get("Country"),
-        "issuedDate": item.get("IssuedDate"),
-        "expirationDate": item.get("ExpirationDate"),
-        "status": item.get("Status"),
+        "country": _pick(item, "Country", "LegislationCode"),
+        "issuedDate": _pick(item, "IssuedDate", "DateFrom"),
+        "expirationDate": _pick(item, "ExpirationDate", "DateTo"),
+        "status": _pick(item, "Status", "Publish"),
     }

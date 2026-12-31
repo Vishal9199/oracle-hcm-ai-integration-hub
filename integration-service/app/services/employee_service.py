@@ -31,13 +31,14 @@ async def orchestrate_employee_profile(
     )
     person_id = int(worker["PersonId"])
     wrs = await client.get_work_relationships(
-        person_id, correlation_id=correlation_id, person_number=person_number
+        person_id, correlation_id=correlation_id, person_number=person_number, worker=worker
     )
     assignments = await client.get_assignments(
         person_id,
         correlation_id=correlation_id,
         effective_date=effective_date,
         person_number=person_number,
+        worker=worker,
     )
     return map_employee_profile(
         worker,
@@ -66,6 +67,7 @@ async def orchestrate_employee_assignment(
         correlation_id=correlation_id,
         effective_date=effective_date,
         person_number=person_number,
+        worker=worker,
     )
     if not assignments:
         raise IntegrationError(
@@ -90,9 +92,12 @@ async def orchestrate_employee_leave_info(
     worker = await client.get_worker_by_person_number(
         person_number, correlation_id=correlation_id
     )
-    absences = await client.get_absences(person_number, correlation_id=correlation_id)
+    person_id = int(worker["PersonId"])
+    absences = await client.get_absences(
+        person_number, correlation_id=correlation_id, person_id=person_id
+    )
     balances = await client.get_absence_balances(
-        person_number, correlation_id=correlation_id
+        person_number, correlation_id=correlation_id, person_id=person_id
     )
     return {
         "employeeNumber": worker.get("PersonNumber"),

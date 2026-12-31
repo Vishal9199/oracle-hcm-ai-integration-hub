@@ -17,10 +17,11 @@ from app.oauth_client import auth_provider
 
 RESOURCES = [
     "workers",
-    "workRelationships",
+    "emps",
     "absences",
-    "absenceBalances",
-    "goals",
+    "planBalances",
+    "performanceGoals",
+    "goalPlans",
     "learnerLearningRecords",
     "documentRecords",
 ]

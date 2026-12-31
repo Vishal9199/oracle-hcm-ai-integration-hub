@@ -234,12 +234,15 @@ class OracleHCMClient:
     async def get_worker_by_person_number(
         self, person_number: str, *, correlation_id: str, effective_date: str | None = None
     ) -> dict[str, Any]:
+        params: dict[str, Any] = {"q": f"PersonNumber='{person_number}'", "limit": 1}
+        if settings.hcm_mode == "oracle":
+            params["expand"] = "names,emails,workRelationships.assignments"
         data, _, _ = await self._request(
             "GET",
             "/workers",
             correlation_id=correlation_id,
             operation="get_worker_by_person_number",
-            params={"q": f"PersonNumber='{person_number}'", "limit": 1},
+            params=params,
             effective_date=effective_date,
             person_number=person_number,
         )
@@ -251,11 +254,31 @@ class OracleHCMClient:
                 http_status=404,
                 retryable=False,
             )
-        return items[0]
+        worker = items[0]
+        if settings.hcm_mode == "oracle":
+            # Flatten Oracle Fusion nested child collections (names, emails) cleanly
+            names = _extract_items(worker.get("names"))
+            emails = _extract_items(worker.get("emails"))
+            if names:
+                n = names[0]
+                worker.setdefault("DisplayName", n.get("DisplayName"))
+                worker.setdefault("FirstName", n.get("FirstName"))
+                worker.setdefault("LastName", n.get("LastName"))
+            if emails:
+                primary_email = next((e for e in emails if e.get("PrimaryFlag")), emails[0])
+                worker.setdefault("WorkEmail", primary_email.get("EmailAddress"))
+        return worker
 
     async def get_work_relationships(
-        self, person_id: int, *, correlation_id: str, person_number: str | None = None
+        self,
+        person_id: int,
+        *,
+        correlation_id: str,
+        person_number: str | None = None,
+        worker: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        if settings.hcm_mode == "oracle" and worker and "workRelationships" in worker:
+            return _extract_items(worker.get("workRelationships"))
         data, _, _ = await self._request(
             "GET",
             f"/workers/{person_id}/child/workRelationships",
@@ -272,7 +295,14 @@ class OracleHCMClient:
         correlation_id: str,
         effective_date: str | None = None,
         person_number: str | None = None,
+        worker: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        if settings.hcm_mode == "oracle" and worker and "workRelationships" in worker:
+            wrs = _extract_items(worker.get("workRelationships"))
+            if wrs:
+                primary_wr = next((w for w in wrs if w.get("PrimaryFlag")), wrs[0])
+                return _extract_items(primary_wr.get("assignments"))
+            return []
         params: dict[str, Any] = {}
         if effective_date and settings.hcm_mode == "mock":
             params["effectiveDate"] = effective_date
@@ -288,21 +318,45 @@ class OracleHCMClient:
         return data.get("items", [])
 
     async def get_absences(
-        self, person_number: str, *, correlation_id: str
+        self,
+        person_number: str,
+        *,
+        correlation_id: str,
+        person_id: int | None = None,
     ) -> list[dict[str, Any]]:
+        q_filter = (
+            f"personId={person_id}"
+            if (settings.hcm_mode == "oracle" and person_id is not None)
+            else f"PersonNumber='{person_number}'"
+        )
         data, _, _ = await self._request(
             "GET",
             "/absences",
             correlation_id=correlation_id,
             operation="get_absences",
-            params={"q": f"PersonNumber='{person_number}'", "limit": 50},
+            params={"q": q_filter, "limit": 50},
             person_number=person_number,
         )
         return data.get("items", [])
 
     async def get_absence_balances(
-        self, person_number: str, *, correlation_id: str
+        self,
+        person_number: str,
+        *,
+        correlation_id: str,
+        person_id: int | None = None,
     ) -> list[dict[str, Any]]:
+        if settings.hcm_mode == "oracle":
+            q_filter = f"personId={person_id}" if person_id is not None else f"personNumber='{person_number}'"
+            data, _, _ = await self._request(
+                "GET",
+                "/planBalances",
+                correlation_id=correlation_id,
+                operation="get_plan_balances",
+                params={"q": q_filter, "limit": 50},
+                person_number=person_number,
+            )
+            return data.get("items", [])
         data, _, _ = await self._request(
             "GET",
             "/absenceBalances",
@@ -351,9 +405,10 @@ class OracleHCMClient:
     async def get_goals(
         self, person_number: str, *, correlation_id: str
     ) -> list[dict[str, Any]]:
+        endpoint = "/performanceGoals" if settings.hcm_mode == "oracle" else "/goals"
         data, _, _ = await self._request(
             "GET",
-            "/goals",
+            endpoint,
             correlation_id=correlation_id,
             operation="get_goals",
             params={"q": f"PersonNumber='{person_number}'", "limit": 50},
@@ -364,12 +419,17 @@ class OracleHCMClient:
     async def get_learning_records(
         self, person_number: str, *, correlation_id: str
     ) -> list[dict[str, Any]]:
+        q_filter = (
+            f"assignedToNumber='{person_number}'"
+            if settings.hcm_mode == "oracle"
+            else f"PersonNumber='{person_number}'"
+        )
         data, _, _ = await self._request(
             "GET",
             "/learnerLearningRecords",
             correlation_id=correlation_id,
             operation="get_learning_records",
-            params={"q": f"PersonNumber='{person_number}'", "limit": 50},
+            params={"q": q_filter, "limit": 50},
             person_number=person_number,
         )
         return data.get("items", [])
@@ -409,6 +469,15 @@ class OracleHCMClient:
                 break
             offset += page_size
         return collected, pages_fetched
+
+
+def _extract_items(value: Any) -> list[dict[str, Any]]:
+    """Normalizes Oracle Fusion expanded child collections (dict with 'items') or raw lists."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict) and isinstance(value.get("items"), list):
+        return value["items"]
+    return []
 
 
 hcm_client = OracleHCMClient()
