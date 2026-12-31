@@ -19,5 +19,11 @@ if [[ "${ORCHESTRATION_MODE}" == "local" ]]; then
 fi
 
 (cd "${ROOT}/mcp-server" && "${PY}" -m app.server) &
+
+if [[ "${1:-}" == "--with-ui" ]]; then
+  (cd "${ROOT}" && "${PY}" demo-ui/app.py) &
+  echo "Web Demo UI started on http://127.0.0.1:8004"
+fi
+
 echo "Services launched (HCM_MODE=${HCM_MODE}, ORCHESTRATION_MODE=${ORCHESTRATION_MODE}). Press Ctrl+C to stop."
 wait

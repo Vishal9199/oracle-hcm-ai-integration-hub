@@ -61,7 +61,14 @@ def parse_intent(text: str, default_emp: str) -> tuple[str, dict[str, Any]] | No
     emp_id = _extract_employee_id(text, default_emp)
     dates = _extract_dates(text)
 
-    if any(k in low for k in ("apply leave", "submit leave", "request leave", "create absence")):
+    # Write intent: match any action verb + leave/absence/vacation/pto phrase
+    is_write_leave = bool(
+        re.search(
+            r"\b(apply|submit|request|create|book|take|file)\b.*\b(leave|absence|vacation|pto)\b",
+            low,
+        )
+    )
+    if is_write_leave:
         if len(dates) < 2:
             return None  # Ask caller for missing start/end dates
         return (
@@ -74,6 +81,14 @@ def parse_intent(text: str, default_emp: str) -> tuple[str, dict[str, Any]] | No
                 "comments": "Submitted via MCP CLI Demo",
                 "confirmed": False,
             },
+        )
+    if re.search(r"\b(withdraw|cancel)\b.*\b(leave|absence)\b", low):
+        id_match = re.search(r"\b(?:absence|id|#)\s*(\d+)\b", low)
+        if not id_match:
+            return None
+        return (
+            "withdraw_employee_absence",
+            {"employee_id": emp_id, "absence_id": id_match.group(1)},
         )
     if any(k in low for k in ("assignment", "department", "job", "manager")):
         args: dict[str, Any] = {"employee_id": emp_id}

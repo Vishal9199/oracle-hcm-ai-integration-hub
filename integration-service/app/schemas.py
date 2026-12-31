@@ -21,3 +21,8 @@ class LeaveRequestInput(BaseModel):
         description="Explicit human confirmation required before submitting write transaction to HCM.",
     )
     idempotencyKey: str | None = Field(default=None, max_length=120)
+
+
+class WithdrawAbsenceRequest(BaseModel):
+    personNumber: str = Field(..., min_length=1, max_length=30, examples=["100100"])
+    comments: str | None = Field(default=None, max_length=500)

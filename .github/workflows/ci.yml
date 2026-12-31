@@ -33,6 +33,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r mock-hcm-api/requirements.txt -r integration-service/requirements.txt -r mcp-server/requirements.txt
 
+      - name: Run FDE Pre-Flight Doctor & AI/MCP Eval Scorecard
+        run: |
+          python scripts/fde-preflight.py
+          python scripts/fde-eval.py
+
       - name: Run Mock HCM API tests
         run: pytest mock-hcm-api/tests
 

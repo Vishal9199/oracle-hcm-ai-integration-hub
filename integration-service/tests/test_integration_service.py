@@ -320,11 +320,18 @@ async def test_paginated_workers_traversal(mock_transport):
     transport, _ = mock_transport
     auth_provider.clear_cache()
     client = OracleHCMClient(transport=transport)
-    workers, pages = await client.get_all_workers_paginated(
+    workers, pages, truncated = await client.get_all_workers_paginated(
         correlation_id="corr-pages", page_size=50
     )
     assert len(workers) == 120
     assert pages == 3
+    assert truncated is False
+
+    # Verify explicit truncation flag when max_pages is hit
+    w_trunc, p_trunc, is_trunc = await client.get_all_workers_paginated(
+        correlation_id="corr-trunc", page_size=50, max_pages=2
+    )
+    assert len(w_trunc) == 100 and p_trunc == 2 and is_trunc is True
 
 
 async def test_leave_confirmation_gate_and_submission(mock_transport, monkeypatch):

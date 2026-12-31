@@ -72,8 +72,10 @@ class OrchestrationClient:
         caller_token: str | None = None,
         correlation_id: str | None = None,
         idempotency_key: str | None = None,
+        method: str = "POST",
+        path_params: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        url = settings.resolve_endpoint(operation)
+        url = settings.resolve_endpoint(operation, path_params=path_params)
         corr_id = correlation_id or str(uuid.uuid4())
         async with httpx.AsyncClient(
             timeout=settings.http_timeout_seconds, transport=self._transport
@@ -88,7 +90,32 @@ class OrchestrationClient:
             if idempotency_key:
                 headers["Idempotency-Key"] = idempotency_key
 
-            resp = await client.post(url, json=payload, headers=headers)
+            try:
+                resp = await client.request(method, url, json=payload, headers=headers)
+            except httpx.TimeoutException as exc:
+                raise IntegrationClientError(
+                    {
+                        "errorCode": "MCP-DOWNSTREAM-TIMEOUT",
+                        "message": f"Orchestration endpoint timed out after {settings.http_timeout_seconds}s",
+                        "httpStatus": 504,
+                        "correlationId": corr_id,
+                        "retryable": False,
+                        "source": "mcp-server",
+                    },
+                    504,
+                ) from exc
+            except httpx.RequestError as exc:
+                raise IntegrationClientError(
+                    {
+                        "errorCode": "MCP-DOWNSTREAM-UNREACHABLE",
+                        "message": f"Unable to reach orchestration layer: {exc}",
+                        "httpStatus": 503,
+                        "correlationId": corr_id,
+                        "retryable": True,
+                        "source": "mcp-server",
+                    },
+                    503,
+                ) from exc
             if 200 <= resp.status_code < 300:
                 return resp.json()
 

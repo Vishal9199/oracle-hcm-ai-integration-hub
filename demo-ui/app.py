@@ -1,4 +1,4 @@
-"""Minimal, zero-extra-dependency Web Demo UI for interview screen-shares.
+r"""Minimal, zero-extra-dependency Web Demo UI for interview screen-shares.
 
 Connects directly to the REAL MCP Server (http://127.0.0.1:8003/mcp/) over
 Streamable HTTP using `mcp.ClientSession` — NO Docker and NO paid LLM API key required.

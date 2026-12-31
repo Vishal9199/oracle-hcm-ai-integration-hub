@@ -10,6 +10,7 @@ Switch HCM_MODE=oracle to target a real Oracle Fusion Cloud HCM pod.
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
@@ -17,7 +18,7 @@ from app.config import settings
 from app.errors import register_exception_handlers
 from app.hcm_client import hcm_client
 from app.logging_config import log_event
-from app.schemas import EmployeeLookupRequest, LeaveRequestInput
+from app.schemas import EmployeeLookupRequest, LeaveRequestInput, WithdrawAbsenceRequest
 from app.security import CallerContext, authenticate_bearer_token
 from app.services.employee_service import (
     orchestrate_employee_assignment,
@@ -27,10 +28,21 @@ from app.services.employee_service import (
     orchestrate_employee_leave_info,
     orchestrate_employee_profile,
 )
-from app.services.leave_service import orchestrate_leave_request
+from app.services.leave_service import (
+    orchestrate_leave_request,
+    orchestrate_withdraw_absence,
+)
 
 logging.basicConfig(level=settings.log_level, format="%(message)s")
 logger = logging.getLogger("integration_service")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.validate_production_safety()
+    yield
+    await hcm_client.close()
+
 
 app = FastAPI(
     title="Oracle HCM AI Integration Hub — Enterprise Integration Service",
@@ -39,7 +51,8 @@ app = FastAPI(
         "Supports live Oracle Fusion HCM (HCM_MODE=oracle) and offline mock (HCM_MODE=mock). "
         "Its OpenAPI 3.0 spec can be imported directly into Oracle Integration Cloud."
     ),
-    version="1.0.0",
+    version="1.1.0",
+    lifespan=lifespan,
 )
 
 register_exception_handlers(app)
@@ -73,6 +86,7 @@ async def health() -> dict[str, Any]:
         "activeHcmRoot": settings.active_hcm_root,
         "authMode": settings.oracle_auth_mode if settings.hcm_mode == "oracle" else "mock_oauth2",
         "retryMaxAttempts": settings.retry_max_attempts,
+        "circuitBreakerState": hcm_client.circuit_breaker.state,
     }
 
 
@@ -183,6 +197,23 @@ async def employee_documents(
     )
 
 
+@app.patch("/integrations/absences/{absence_id}/withdraw", tags=["Integrations"])
+async def withdraw_absence(
+    request: Request,
+    absence_id: str,
+    payload: WithdrawAbsenceRequest,
+    caller: CallerContext = Depends(authenticate_bearer_token),
+) -> dict[str, Any]:
+    return await orchestrate_withdraw_absence(
+        hcm_client,
+        caller,
+        absence_id,
+        payload.personNumber,
+        comments=payload.comments,
+        correlation_id=request.state.correlation_id,
+    )
+
+
 @app.get("/integrations/workers/summary", tags=["Integrations"])
 async def workers_paginated_summary(
     request: Request,
@@ -199,13 +230,15 @@ async def workers_paginated_summary(
             http_status=403,
             retryable=False,
         )
-    workers, pages = await hcm_client.get_all_workers_paginated(
+    workers, pages, truncated = await hcm_client.get_all_workers_paginated(
         correlation_id=request.state.correlation_id, page_size=pageSize
     )
     return {
         "totalWorkersRetrieved": len(workers),
         "pagesFetched": pages,
         "pageSize": pageSize,
+        "truncated": truncated,
+        "hasMore": truncated,
         "sampleEmployees": [
             {
                 "employeeNumber": w.get("PersonNumber"),

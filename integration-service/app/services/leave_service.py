@@ -1,18 +1,13 @@
-"""OIC-style orchestration for end-to-end Leave Request submission.
+"""OIC-style orchestration for Leave Request submission & withdrawal.
 
-Flow:
-1. Authorize caller (AuthZ write scope + employee access)
-2. Validate dates & absence type
-3. Fetch worker & active assignment (effective on leave startDate)
-4. Inspect existing absences & balances
-5. Enforce explicit human confirmation gate (confirmed=True required before POST)
-6. Build deterministic Idempotency-Key
-7. Create absence in Oracle HCM (with POST timeout reconciliation)
-8. Transform & return enterprise transaction summary
+Supports declarative per-customer mapping via customer_profile.py (FDE pattern)
+and mode-aware Fusion lowerCamelCase vs mock PascalCase payloads.
 """
 
 from datetime import date
 from typing import Any
+from app.config import settings
+from app.customer_profile import load_customer_profile
 from app.errors import IntegrationError
 from app.hcm_client import OracleHCMClient
 from app.idempotency import build_leave_idempotency_key
@@ -20,7 +15,19 @@ from app.mappers import map_absence
 from app.schemas import LeaveRequestInput
 from app.security import CallerContext, authorize_employee_access
 
-ALLOWED_ABSENCE_TYPES = {"Annual Leave", "Sick Leave", "Casual Leave", "Unpaid Leave"}
+
+def _match_balance(balances: list[dict[str, Any]], mapped_type: str) -> dict[str, Any] | None:
+    target = mapped_type.lower()
+    for b in balances:
+        candidates = [
+            str(b.get("AbsenceType") or ""),
+            str(b.get("planTypeCode") or ""),
+            str(b.get("PlanName") or ""),
+            str(b.get("assignmentName") or ""),
+        ]
+        if any(target == c.lower() or target in c.lower() for c in candidates if c):
+            return b
+    return None
 
 
 async def orchestrate_leave_request(
@@ -32,17 +39,19 @@ async def orchestrate_leave_request(
     correlation_id: str,
 ) -> tuple[dict[str, Any], int]:
     authorize_employee_access(caller, req.personNumber, write=True)
+    profile = load_customer_profile()
+    allowed_types = set(profile["allowedAbsenceTypes"])
+    type_map: dict[str, str] = profile["absenceTypeMap"]
+    canonical_type = type_map.get(req.absenceType, req.absenceType)
 
-    # Validate absence type
-    if req.absenceType not in ALLOWED_ABSENCE_TYPES:
+    if canonical_type not in allowed_types and req.absenceType not in allowed_types:
         raise IntegrationError(
             error_code="INT-VALIDATION-010",
-            message=f"Invalid absence type '{req.absenceType}'. Allowed: {sorted(ALLOWED_ABSENCE_TYPES)}",
+            message=f"Invalid absence type '{req.absenceType}'. Allowed: {sorted(allowed_types)}",
             http_status=400,
             retryable=False,
         )
 
-    # Validate date range
     try:
         start_dt = date.fromisoformat(req.startDate)
         end_dt = date.fromisoformat(req.endDate)
@@ -64,7 +73,6 @@ async def orchestrate_leave_request(
 
     duration_days = float((end_dt - start_dt).days + 1)
 
-    # Validate worker & assignment
     worker = await client.get_worker_by_person_number(
         req.personNumber, correlation_id=correlation_id, effective_date=req.startDate
     )
@@ -78,13 +86,10 @@ async def orchestrate_leave_request(
     )
     primary_asg = assignments[0] if assignments else {}
 
-    # Inspect balances & existing absences
     balances = await client.get_absence_balances(
         req.personNumber, correlation_id=correlation_id, person_id=person_id
     )
-    matching_balance = next(
-        (b for b in balances if b.get("AbsenceType") == req.absenceType), None
-    )
+    matching_balance = _match_balance(balances, canonical_type)
     raw_remaining = (
         matching_balance.get("RemainingDays")
         if matching_balance and matching_balance.get("RemainingDays") is not None
@@ -102,58 +107,71 @@ async def orchestrate_leave_request(
         or build_leave_idempotency_key(req.personNumber, req.startDate, req.endDate)
     )
 
-    # Explicit confirmation gate before mutating enterprise HCM state
     if not req.confirmed:
         return (
             {
                 "status": "CONFIRMATION_REQUIRED",
                 "message": (
                     f"Please confirm that you want to submit {duration_days:g} day(s) of "
-                    f"{req.absenceType} for {worker.get('DisplayName')} ({req.personNumber}) "
+                    f"{canonical_type} for {worker.get('DisplayName')} ({req.personNumber}) "
                     f"from {req.startDate} to {req.endDate}."
                 ),
                 "preview": {
                     "employeeNumber": req.personNumber,
                     "displayName": worker.get("DisplayName"),
                     "departmentName": primary_asg.get("DepartmentName"),
-                    "absenceType": req.absenceType,
+                    "absenceType": canonical_type,
                     "startDate": req.startDate,
                     "endDate": req.endDate,
                     "durationDays": duration_days,
                     "remainingBalanceBefore": remaining_before,
                     "idempotencyKey": idem_key,
+                    "targetMode": settings.hcm_mode,
                 },
                 "correlationId": correlation_id,
             },
             200,
         )
 
-    # Validate sufficient balance (fail fast before POST)
     if remaining_before is not None and remaining_before < duration_days:
         raise IntegrationError(
             error_code="INT-VALIDATION-013",
             message=(
-                f"Insufficient {req.absenceType} balance: "
+                f"Insufficient {canonical_type} balance: "
                 f"remaining={remaining_before}, requested={duration_days}."
             ),
             http_status=400,
             retryable=False,
         )
 
-    hcm_payload = {
-        "PersonId": worker["PersonId"],
-        "PersonNumber": req.personNumber,
-        "AbsenceType": req.absenceType,
-        "StartDate": req.startDate,
-        "EndDate": req.endDate,
-        "Comments": req.comments or "Submitted via Oracle HCM AI Integration Hub",
-    }
+    if settings.hcm_mode == "oracle":
+        # Real Oracle Fusion Cloud HCM lowerCamelCase payload + customer defaults/DFFs
+        hcm_payload: dict[str, Any] = {
+            **profile.get("oracleAbsenceDefaults", {}),
+            "personId": person_id,
+            "absenceType": canonical_type,
+            "startDate": req.startDate,
+            "endDate": req.endDate,
+            "comments": req.comments or "Submitted via Oracle HCM AI Integration Hub",
+        }
+    else:
+        hcm_payload = {
+            "PersonId": person_id,
+            "PersonNumber": req.personNumber,
+            "AbsenceType": canonical_type,
+            "StartDate": req.startDate,
+            "EndDate": req.endDate,
+            "Comments": req.comments or "Submitted via Oracle HCM AI Integration Hub",
+        }
 
     created, status_code, retry_count = await client.create_absence(
         hcm_payload,
         correlation_id=correlation_id,
         idempotency_key=idem_key,
         person_number=req.personNumber,
+        person_id=person_id,
+        start_date=req.startDate,
+        end_date=req.endDate,
     )
 
     return (
@@ -167,3 +185,23 @@ async def orchestrate_leave_request(
         },
         status_code,
     )
+
+
+async def orchestrate_withdraw_absence(
+    client: OracleHCMClient,
+    caller: CallerContext,
+    absence_id: str | int,
+    person_number: str,
+    *,
+    comments: str | None = None,
+    correlation_id: str,
+) -> dict[str, Any]:
+    authorize_employee_access(caller, person_number, write=True)
+    updated = await client.withdraw_absence(
+        absence_id, comments=comments, correlation_id=correlation_id, person_number=person_number
+    )
+    return {
+        "status": "WITHDRAWN",
+        "transaction": map_absence(updated),
+        "correlationId": correlation_id,
+    }

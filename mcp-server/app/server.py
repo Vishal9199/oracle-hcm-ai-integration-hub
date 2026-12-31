@@ -10,11 +10,19 @@ Routes all 7 fine-grained business tools to either:
 """
 
 import argparse
+import json
+import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from mcp.server.fastmcp import Context, FastMCP
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+logger = logging.getLogger("mcp_server")
 from app.client import orchestration_client
 from app.config import settings
 from schemas.tool_models import CreateAbsenceInput, EmployeeQueryInput
@@ -23,6 +31,7 @@ from tools.employee_tools import run_get_employee_assignment, run_get_employee_p
 from tools.leave_tools import (
     run_create_employee_absence,
     run_get_employee_leave_information,
+    run_withdraw_employee_absence,
 )
 from tools.talent_tools import run_get_employee_goals, run_get_employee_learning_records
 
@@ -213,11 +222,33 @@ async def get_employee_documents(
     )
 
 
+@mcp.tool(
+    name="withdraw_employee_absence",
+    description="Withdraw an existing absence record by absence_id for an authorized employee.",
+)
+async def withdraw_employee_absence(
+    employee_id: str,
+    absence_id: str,
+    comments: str | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    token, corr_id = _extract_caller_headers(ctx)
+    return await run_withdraw_employee_absence(
+        orchestration_client,
+        employee_id,
+        absence_id,
+        comments=comments,
+        caller_token=token,
+        correlation_id=corr_id,
+    )
+
+
 TOOL_DISPATCH = {
     "get_employee_profile": run_get_employee_profile,
     "get_employee_assignment": run_get_employee_assignment,
     "get_employee_leave_information": run_get_employee_leave_information,
     "create_employee_absence": run_create_employee_absence,
+    "withdraw_employee_absence": run_withdraw_employee_absence,
     "get_employee_goals": run_get_employee_goals,
     "get_employee_learning_records": run_get_employee_learning_records,
     "get_employee_documents": run_get_employee_documents,
@@ -239,9 +270,33 @@ app = FastAPI(
         "Real Model Context Protocol (MCP) server built with FastMCP. "
         "Connect MCP clients to /mcp (Streamable HTTP) or run with --stdio."
     ),
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def correlation_and_logging_middleware(request: Request, call_next):
+    corr_id = request.headers.get("X-Correlation-Id") or str(uuid.uuid4())
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+    response.headers["X-Correlation-Id"] = corr_id
+    logger.info(
+        json.dumps(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "service": "mcp-server",
+                "correlationId": corr_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "durationMs": duration_ms,
+                "orchestrationMode": settings.orchestration_mode,
+            }
+        )
+    )
+    return response
 
 
 @app.get("/health", tags=["Operations"])

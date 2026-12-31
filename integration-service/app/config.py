@@ -52,12 +52,22 @@ class Settings(BaseSettings):
     app_jwt_issuer: str = "oracle-hcm-ai-integration-hub"
     app_jwt_audience: str = "hcm-integration-api"
 
-    # Resilience / Retry / Observability
+    # Resilience / Retry / Circuit Breaker / Observability
+    environment: Literal["dev", "staging", "prod"] = "dev"
     http_timeout_seconds: float = 10.0
     retry_max_attempts: int = 3
     retry_base_delay_seconds: float = 0.2
     retry_max_delay_seconds: float = 2.0
+    circuit_breaker_threshold: int = 5
+    circuit_breaker_cooldown_seconds: float = 30.0
+    customer_profile_path: str = ""
     log_level: str = "INFO"
+
+    def validate_production_safety(self) -> None:
+        if self.environment == "prod" and "CHANGE_ME" in self.app_jwt_secret.upper():
+            raise RuntimeError("APP_JWT_SECRET must be set to a strong secret in prod environment")
+        if self.environment == "prod" and self.app_jwt_secret == "dev-local-only-change-me-32-chars-minimum":
+            raise RuntimeError("Refusing to start in prod with default dev APP_JWT_SECRET")
 
     @property
     def active_hcm_root(self) -> str:

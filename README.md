@@ -118,12 +118,23 @@ Employee `100100` (Aarav Sharma) transfers from **Finance** (`2025-01-01`..`2026
 | `JobName` | `jobName` | `job_title` |
 | `AssignmentStatusType` | `assignmentStatus` | `employment_status` |
 
+## Forward Deployed Engineer (FDE) Toolkit
+Beyond core integration engineering, this repo is structured for rapid customer deployment:
+- **Pre-Flight Readiness Doctor:** `python scripts/fde-preflight.py` (add `--check-live` for Fusion `/workers/describe`)
+- **Zero-Code Customer Profile:** [config/customer-profile.example.json](config/customer-profile.example.json) (absence aliases, DFF defaults, SLA targets)
+- **AI/MCP Eval & Safety Harness:** `python scripts/fde-eval.py` (tool accuracy, date/ID disambiguation, **100% write confirmation gate**)
+- **4-Week Deployment Playbook:** [docs/fde-deployment-playbook.md](docs/fde-deployment-playbook.md)
+- **Architecture Decision Records (ADRs):** [docs/architecture-decisions.md](docs/architecture-decisions.md)
+- **Web Demo UI:** [demo-ui/app.py](demo-ui/app.py) (mode-aware `ORACLE`/`MOCK` badge, live Employee ID input, JSON trace, latency & correlation ID)
+
 ## Documentation Index
 - [API Specification](docs/api-specification.md)
-- [HCM Business Object Mapping](docs/hcm-business-object-mapping.md)
+- [HCM Business Object Mapping (incl. Live Fusion Lessons)](docs/hcm-business-object-mapping.md)
 - [MCP Tool Design](docs/mcp-tool-design.md)
 - [OIC Implementation Guide](docs/oic-implementation-guide.md)
 - [OIC Deployment Blueprint & Lookup CSVs](oic-artifacts/oic-integration-blueprint.md)
+- [FDE Deployment Playbook](docs/fde-deployment-playbook.md)
+- [Architecture Decision Records (ADRs)](docs/architecture-decisions.md)
 - [Error Handling, Retry & Idempotency](docs/error-handling.md)
 - [Security & OAuth 2.0 Model](docs/security.md)
 - [Deployment Guide](docs/deployment.md)
@@ -134,6 +145,12 @@ Employee `100100` (Aarav Sharma) transfers from **Finance** (`2025-01-01`..`2026
 - [55 Interview Questions & Answers](docs/interview-questions.md)
 - [Resume & LinkedIn Descriptions](docs/resume-project.md)
 - [Postman Collection Guide](postman/README.md)
+
+## Known Limitations (Honest Transparency)
+- **Live Fusion `POST /absences` (`confirmed=true`):** Only read-only orchestration and `confirmed=false` previews have been executed against a live Fusion pod; customer-specific required DFFs/reason codes must be verified in `customer-profile.json` before enabling writes.
+- **Live OIC Gen 3 (`ORCHESTRATION_MODE=oic`):** Routing & trigger contracts are unit-tested, but not executed against a live OIC tenant.
+- **Demo UI self-mints local caller JWTs:** Strictly for `127.0.0.1` local demos — place behind corporate SSO/API Gateway before any shared deployment.
+- **Intentionally omitted per design choices:** Docker/Compose (native Python `.venv` requested), PostgreSQL (SQLite used for zero-install offline mock), and screenshots (`docs/images/` placeholders ready to populate).
 
 ## How This Project Maps to the Oracle HCM API & MCP Integration Consultant Role
 | JD Requirement | Implemented In |

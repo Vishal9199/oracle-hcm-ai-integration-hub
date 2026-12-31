@@ -114,3 +114,40 @@ async def test_mcp_tools_route_to_integration_service():
     )
     assert preview["status"] == "confirmation_required"
     assert preview["preview"]["duration_days"] == 2.0
+
+
+async def test_mcp_error_wrapping_and_withdraw_tool():
+    from app.server import withdraw_employee_absence
+    from pydantic import ValidationError
+    from schemas.tool_models import EmployeeQueryInput
+    from tools.leave_tools import run_withdraw_employee_absence
+
+    # Invalid ISO date rejected by Pydantic before HTTP call
+    with pytest.raises(ValidationError):
+        EmployeeQueryInput(employee_id="100100", effective_date="15-01-2027")
+
+    # Downstream timeout converted into normalized error envelope
+    async def timeout_handler(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Simulated downstream timeout")
+
+    t_client = OrchestrationClient(transport=httpx.MockTransport(timeout_handler))
+    err = await run_get_employee_profile(t_client, "100100")
+    assert err["error"] is True and err["errorCode"] == "MCP-DOWNSTREAM-TIMEOUT" and err["httpStatus"] == 504
+
+    # Downstream 403 propagates cleanly
+    async def authz_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"errorCode": "INT-AUTHZ-001", "message": "Forbidden", "httpStatus": 403})
+
+    a_client = OrchestrationClient(transport=httpx.MockTransport(authz_handler))
+    e403 = await run_get_employee_profile(a_client, "100105")
+    assert e403["error"] is True and e403["httpStatus"] == 403
+
+    # Withdraw tool routes via PATCH
+    async def wd_handler(req: httpx.Request) -> httpx.Response:
+        assert req.method == "PATCH" and req.url.path.endswith("/absences/55/withdraw")
+        return httpx.Response(200, json={"status": "WITHDRAWN"})
+
+    w_client = OrchestrationClient(transport=httpx.MockTransport(wd_handler))
+    wd = await run_withdraw_employee_absence(w_client, "100100", "55", comments="cancel")
+    assert wd["status"] == "WITHDRAWN"
+    assert withdraw_employee_absence is not None

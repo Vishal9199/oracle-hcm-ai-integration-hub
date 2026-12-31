@@ -1,0 +1,31 @@
+{
+  "customerName": "acme-global-example",
+  "environment": "dev",
+  "notes": "Zero-code customer customization profile. Copy to customer-profile.json and set CUSTOMER_PROFILE_PATH in .env.",
+  "allowedAbsenceTypes": [
+    "Annual Leave",
+    "Sick Leave",
+    "Casual Leave",
+    "Unpaid Leave"
+  ],
+  "absenceTypeMap": {
+    "Annual Leave": "Annual Leave",
+    "Vacation": "Annual Leave",
+    "PTO": "Annual Leave",
+    "Sick Leave": "Sick Leave",
+    "Medical Leave": "Sick Leave",
+    "Casual Leave": "Casual Leave",
+    "Unpaid Leave": "Unpaid Leave"
+  },
+  "oracleAbsenceDefaults": {
+    "absenceEntryBasicFlag": false,
+    "absenceStatusCd": "SUBMITTED"
+  },
+  "slaTargets": {
+    "readP95Ms": 2500,
+    "writeP95Ms": 4000,
+    "maxErrorRatePct": 1.0,
+    "rbacLeakagePct": 0.0,
+    "writeConfirmationGatePct": 100.0
+  }
+}

@@ -1,4 +1,4 @@
-"""Fine-grained business-oriented MCP tools for leave information and absence submission."""
+"""Fine-grained business-oriented MCP tools for leave information, absence submission, and withdrawal."""
 
 from typing import Any
 from app.client import IntegrationClientError, OrchestrationClient
@@ -56,5 +56,28 @@ async def run_create_employee_absence(
             idempotency_key=idempotency_key,
         )
         return to_semantic_leave_result(data)
+    except IntegrationClientError as exc:
+        return {"error": True, **exc.payload}
+
+
+async def run_withdraw_employee_absence(
+    client: OrchestrationClient,
+    employee_id: str,
+    absence_id: str,
+    comments: str | None = None,
+    *,
+    caller_token: str | None = None,
+    correlation_id: str | None = None,
+) -> dict[str, Any]:
+    try:
+        data = await client.invoke(
+            "withdraw_absence",
+            {"personNumber": employee_id, "comments": comments},
+            caller_token=caller_token,
+            correlation_id=correlation_id,
+            method="PATCH",
+            path_params={"absence_id": absence_id},
+        )
+        return data
     except IntegrationClientError as exc:
         return {"error": True, **exc.payload}
