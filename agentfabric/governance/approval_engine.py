@@ -106,6 +106,7 @@ class ApprovalEngine:
     def list_approvals(
         self, *, tenant_id: str, status: ApprovalStatus | None = None
     ) -> list[Approval]:
+        self.expire_overdue()
         rows = [a for a in self._approvals.values() if a.tenant_id == tenant_id]
         if status:
             rows = [a for a in rows if a.status == status]

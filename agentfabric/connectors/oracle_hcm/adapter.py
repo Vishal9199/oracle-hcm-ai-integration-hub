@@ -96,12 +96,17 @@ class OracleHCMConnector(EnterpriseConnector):
         return [{"resource": r, "base_url": connection.base_url} for r in ORACLE_RESOURCES]
 
     async def describe(self, connection: Connection, resource: str) -> dict[str, Any]:
-        return {
-            "connector_id": "oracle_hcm",
-            "resource": resource,
-            "endpoint": f"{connection.base_url.rstrip('/')}/hcmRestApi/resources/11.13.18.05/{resource}/describe",
-            "supported": resource in ORACLE_RESOURCES,
-        }
+        endpoint = f"{connection.base_url.rstrip('/')}/hcmRestApi/resources/11.13.18.05/{resource}/describe"
+        if not self._is_mock:
+            client = self._ensure_client()
+            try:
+                data, status_code, _ = await client._request(
+                    "GET", f"/{resource}/describe", correlation_id="af-describe", operation=f"describe:{resource}"
+                )
+                return {"connector_id": "oracle_hcm", "resource": resource, "endpoint": endpoint, "supported": status_code == 200, "live": True, "schema_keys": list(data.keys())[:20]}
+            except Exception as exc:
+                return {"connector_id": "oracle_hcm", "resource": resource, "endpoint": endpoint, "supported": False, "live": True, "error": str(exc)}
+        return {"connector_id": "oracle_hcm", "resource": resource, "endpoint": endpoint, "supported": resource in ORACLE_RESOURCES, "live": False}
 
     async def authenticate(self, connection: Connection) -> bool:
         client = self._ensure_client()
@@ -268,14 +273,24 @@ class OracleHCMConnector(EnterpriseConnector):
             if capability_name == "create_leave":
                 worker = await client.get_worker_by_person_number(emp_id, correlation_id=corr, effective_date=arguments.get("start_date"))
                 pid = int(worker["PersonId"])
-                payload = {
-                    "PersonId": pid,
-                    "PersonNumber": emp_id,
-                    "AbsenceType": arguments.get("leave_type", "Annual Leave"),
-                    "StartDate": arguments["start_date"],
-                    "EndDate": arguments["end_date"],
-                    "Comments": arguments.get("comments", "Submitted via AgentFabric"),
-                }
+                if not self._is_mock:
+                    # Real Oracle Fusion Cloud HCM lowerCamelCase payload
+                    payload: dict[str, Any] = {
+                        "personId": pid,
+                        "absenceType": arguments.get("leave_type", "Annual Leave"),
+                        "startDate": arguments["start_date"],
+                        "endDate": arguments["end_date"],
+                        "comments": arguments.get("comments", "Submitted via AgentFabric"),
+                    }
+                else:
+                    payload = {
+                        "PersonId": pid,
+                        "PersonNumber": emp_id,
+                        "AbsenceType": arguments.get("leave_type", "Annual Leave"),
+                        "StartDate": arguments["start_date"],
+                        "EndDate": arguments["end_date"],
+                        "Comments": arguments.get("comments", "Submitted via AgentFabric"),
+                    }
                 created, status_code, retry_count = await client.create_absence(
                     payload,
                     correlation_id=corr,

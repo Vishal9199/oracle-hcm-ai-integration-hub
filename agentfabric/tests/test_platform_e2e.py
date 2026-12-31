@@ -93,3 +93,55 @@ async def test_control_plane_api_and_rahul_onboarding_demo():
         dh = (await client.get("/health?deep=true")).json()
         assert dh["connectorHealth"] and "oracle_hcm" in dh["connectorHealth"]
         assert isinstance((await client.get("/traces")).json(), list)
+
+        # Bug #1 & #6 fix: Execute write -> APPROVAL_REQUIRED -> Approve auto-executes & updates SAME tx!
+        gated = (await client.post("/agent/execute", json={
+            "tenant_id": "acme", "user_id": "hr.admin", "role": "admin", "employee_ref": "100001",
+            "tool_name": "create_incident",
+            "arguments": {"title": "Auto-resume test", "requester_id": "100100"},
+        })).json()
+        assert gated["status"] == "APPROVAL_REQUIRED"
+        tx_id = gated["transaction_id"]
+        apr_id = gated["approval_id"]
+
+        approved = (await client.post(f"/approvals/{apr_id}/approve", json={"actor_id": "hr.admin", "auto_execute": True})).json()
+        assert approved["approval"]["status"] == "APPROVED"
+        assert approved["execution"] is not None
+        assert approved["execution"]["transaction_id"] == tx_id  # EXACT SAME tx updated!
+        assert approved["execution"]["status"] == "VERIFIED"
+
+        # Deny updates linked tx -> CANCELLED
+        gated2 = (await client.post("/agent/execute", json={
+            "tenant_id": "acme", "user_id": "hr.admin", "role": "admin", "employee_ref": "100001",
+            "tool_name": "create_incident",
+            "arguments": {"title": "Will deny", "requester_id": "100100"},
+        })).json()
+        await client.post(f"/approvals/{gated2['approval_id']}/deny", json={"actor_id": "hr.admin", "reason": "Not needed"})
+        txs = (await client.get("/transactions")).json()
+        denied_tx = next(t for t in txs if t["transaction_id"] == gated2["transaction_id"])
+        assert denied_tx["execution_status"] == "CANCELLED"
+
+        # Capability lifecycle promotion API (blocks DRAFT -> PUBLISHED jump!)
+        comp = (await client.post("/capabilities/compile")).json()
+        cap_id = comp["capabilities"][0]
+        bad_tr = await client.post(f"/capabilities/{cap_id}/transition", json={"target_status": "PUBLISHED"})
+        assert bad_tr.status_code == 400
+        assert (await client.post(f"/capabilities/{cap_id}/transition", json={"target_status": "REVIEW"})).status_code == 200
+        assert (await client.post(f"/capabilities/{cap_id}/transition", json={"target_status": "APPROVED"})).status_code == 200
+        assert (await client.post(f"/capabilities/{cap_id}/transition", json={"target_status": "PUBLISHED"})).status_code == 200
+
+        # Prod auth enforcement check
+        old_env = os.environ.get("ENVIRONMENT")
+        os.environ["ENVIRONMENT"] = "prod"
+        try:
+            r401 = await client.post("/agent/execute", json={"tool_name": "get_employee", "arguments": {"employee_id": "100100"}})
+            assert r401.status_code == 401
+        finally:
+            if old_env is None:
+                os.environ.pop("ENVIRONMENT", None)
+            else:
+                os.environ["ENVIRONMENT"] = old_env
+
+        # Evaluations endpoint returns BOTH functional & red-team reports
+        evs = (await client.get("/evaluations")).json()
+        assert evs["functional"] and evs["red_team"]

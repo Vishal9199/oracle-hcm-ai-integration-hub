@@ -1,22 +1,29 @@
 """AgentFabric Control Plane REST API & FDE Console Host (port 8010).
 
-Production-oriented control plane wired to REAL data & durable persistence:
-- Oracle Fusion Cloud HCM via real OracleHCMClient (when HCM_MODE=oracle)
-- Local running mock-hcm-api via OracleHCMClient (when HCM_MODE=mock)
-- Durable SQLite Transaction Journal & SHA-256 hash-chained Audit Trail (survives restarts)
-  (PostgreSQL migration ready in agentfabric/storage/migrations/001_initial_postgres.sql)
-- Real Approval actions (approve / deny), dynamic Tenant onboarding, live /settings (zero secrets!),
-  live /agent/plan, /agent/simulate, /agent/execute, /traces, /evals/run, /evals/red-team.
+Production-oriented control plane with:
+- Real Oracle Fusion Cloud HCM adapter (HCM_MODE=oracle) or running mock-hcm-api (HCM_MODE=mock)
+- Full durable SQLite persistence across restarts (tenants, capabilities, approvals,
+  pending_actions, transactions, hash-chained audit_events, evaluations)
+  + PostgreSQL schema migration in agentfabric/storage/migrations/001_initial_postgres.sql
+- Real Approval lifecycle: Approve -> resumes & executes the exact same transaction
+  (never leaves orphan APPROVAL_REQUIRED rows!); Deny/Cancel -> marks transaction CANCELLED
+- Real Capability lifecycle promotion (DRAFT -> REVIEW -> APPROVED -> PUBLISHED -> DISABLED)
+- Strict prod guard: ENVIRONMENT=prod requires strong APP_JWT_SECRET + Authorization Bearer JWT
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import os
+import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -30,6 +37,7 @@ from agentfabric.connectors.orchestration.oic import OICOrchestrationConnector
 from agentfabric.connectors.servicenow import ServiceNowConnector
 from agentfabric.domain import (
     AccessMode,
+    ApprovalStatus,
     ApprovalType,
     Connection,
     Environment,
@@ -56,13 +64,8 @@ from agentfabric.storage import InMemoryCache, SQLiteControlPlaneStore
 
 
 def _build_real_oracle_connector() -> tuple[OracleHCMConnector, str]:
-    """Connects directly to real Oracle Fusion HCM (or running mock-hcm-api).
-
-    In-memory stub is used ONLY when AGENTFABRIC_USE_STUB=1 (automated CI unit tests).
-    """
     if os.environ.get("AGENTFABRIC_USE_STUB") == "1":
         return OracleHCMConnector(client=_TestHCMStub(), is_mock=True), "stub://ci-test"
-
     hcm_mode = os.environ.get("HCM_MODE", "mock").lower()
     base_url = (
         os.environ.get("ORACLE_HCM_BASE_URL", "")
@@ -73,8 +76,6 @@ def _build_real_oracle_connector() -> tuple[OracleHCMConnector, str]:
 
 
 class _TestHCMStub:
-    """Used strictly for deterministic automated unit tests when AGENTFABRIC_USE_STUB=1."""
-
     class _CB:
         state = "closed"
 
@@ -120,6 +121,7 @@ class ExecuteRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     actor_id: str = "hr.admin"
     reason: str = ""
+    auto_execute: bool = True
 
 
 class CreateTenantRequest(BaseModel):
@@ -135,6 +137,13 @@ class UpdateSettingsRequest(BaseModel):
     environment: Environment | None = None
 
 
+class CapabilityTransitionRequest(BaseModel):
+    target_status: LifecycleStatus
+    actor_id: str = "admin"
+    to_environment: Environment | None = None
+    notes: str | None = None
+
+
 def _load_customer_profile_safe() -> dict[str, Any]:
     path_str = os.environ.get("CUSTOMER_PROFILE_PATH", "")
     target = Path(path_str) if path_str else (ROOT / "config" / "customer-profile.example.json")
@@ -144,6 +153,32 @@ def _load_customer_profile_safe() -> dict[str, Any]:
         except Exception:
             return {"error": "Invalid customer profile JSON"}
     return {}
+
+
+def _verify_bearer_if_required(authorization: str | None) -> dict[str, Any] | None:
+    """In prod, strictly validates Bearer JWT; in dev, accepts optional JWT and falls back safely."""
+    env = os.environ.get("ENVIRONMENT", "dev").lower()
+    if not authorization:
+        if env == "prod":
+            raise HTTPException(status_code=401, detail="Authorization Bearer token required in production")
+        return None
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Invalid Authorization header format")
+    token = authorization[len("Bearer ") :].strip()
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise HTTPException(status_code=401, detail="Malformed bearer token")
+    secret = os.environ.get("APP_JWT_SECRET", "dev-local-only-change-me-32-chars-minimum")
+    hdr_b64, pl_b64, sig_b64 = parts
+    expected = base64.urlsafe_b64encode(
+        hmac.new(secret.encode("utf-8"), f"{hdr_b64}.{pl_b64}".encode("ascii"), hashlib.sha256).digest()
+    ).rstrip(b"=").decode("ascii")
+    if not hmac.compare_digest(sig_b64, expected):
+        raise HTTPException(status_code=401, detail="Invalid bearer token signature")
+    claims = json.loads(base64.urlsafe_b64decode(pl_b64 + "=" * (-len(pl_b64) % 4)).decode("utf-8"))
+    if int(claims.get("exp", 0)) < int(time.time()):
+        raise HTTPException(status_code=401, detail="Bearer token expired")
+    return claims
 
 
 class ControlPlaneState:
@@ -208,6 +243,7 @@ class ControlPlaneState:
             journal=self.journal,
             audit=self.audit,
         )
+        self.pending_actions: dict[str, dict[str, Any]] = {}
         self.last_eval: dict[str, Any] = {}
         self.last_red_team: dict[str, Any] = {}
         self.agent_runs: list[dict[str, Any]] = []
@@ -216,19 +252,26 @@ class ControlPlaneState:
         self.hydrate_from_store()
 
     def hydrate_from_store(self) -> None:
-        """Reloads durable transactions and SHA-256 hash-chained audit events on startup."""
         if os.environ.get("AGENTFABRIC_USE_STUB") == "1":
             return
-        for tid in self.tenants:
-            for tx in self.store.load_transactions(tid):
-                self.journal.create(tx)
+        for t in self.store.load_tenants():
+            self.tenants[t.tenant_id] = t
+            self.policies.setdefault(t.tenant_id, default_enterprise_policy(t.tenant_id))
+        for cap in self.store.load_capabilities():
+            self.cap_registry.register(cap)
+        for apr in self.store.load_approvals():
+            self.approvals._approvals[apr.approval_id] = apr
+        self.pending_actions = self.store.load_pending_actions()
+        for tx in self.store.load_transactions(None):
+            self.journal.create(tx)
         loaded_events = self.store.load_audit()
         if loaded_events:
             self.audit._events = loaded_events
             self._persisted_audit_count = len(loaded_events)
+        self.last_eval = self.store.load_latest_evaluation("functional") or {}
+        self.last_red_team = self.store.load_latest_evaluation("red_team") or {}
 
     def flush_new_audit(self) -> None:
-        """Appends any newly recorded audit events durably to SQLite."""
         all_events = self.audit._events
         if len(all_events) > self._persisted_audit_count:
             for evt in all_events[self._persisted_audit_count :]:
@@ -237,11 +280,17 @@ class ControlPlaneState:
 
 
 state = ControlPlaneState()
-app = FastAPI(title="AgentFabric — Enterprise AI Action & Integration Control Plane", version="1.0.0")
+app = FastAPI(title="AgentFabric — Enterprise AI Action & Integration Control Plane", version="1.1.0")
 
 
-def _build_identity(tenant_id: str, user_id: str, role: str, emp_ref: str) -> Identity:
-    managed = frozenset({"100100", "100101", "5514"}) if role == "manager" else frozenset()
+def _build_identity(tenant_id: str, user_id: str, role: str, emp_ref: str, claims: dict[str, Any] | None = None) -> Identity:
+    if claims:
+        role = str(claims.get("role", role))
+        user_id = str(claims.get("sub", user_id))
+        emp_ref = str(claims.get("personNumber", emp_ref))
+        managed = frozenset(str(x) for x in claims.get("managedPersonNumbers", []))
+    else:
+        managed = frozenset({"100100", "100101", "5514"}) if role == "manager" else frozenset()
     return Identity(user_id=user_id, tenant_id=tenant_id, subject=user_id, roles=frozenset({role}), employee_ref=emp_ref, managed_employee_refs=managed)
 
 
@@ -262,7 +311,7 @@ async def health(deep: bool = Query(default=False)) -> dict[str, Any]:
     return {
         "status": "healthy" if ok else "degraded",
         "product": "AgentFabric",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "hcmMode": state.hcm_mode,
         "oracleTarget": state.oracle_base_url,
         "authMode": os.environ.get("ORACLE_AUTH_MODE", "basic") if state.hcm_mode == "oracle" else "mock_oauth2",
@@ -277,7 +326,6 @@ async def health(deep: bool = Query(default=False)) -> dict[str, Any]:
 
 @app.get("/settings")
 async def get_settings(tenant_id: str = "acme") -> dict[str, Any]:
-    """Returns live, safe runtime configuration (ZERO passwords, tokens, or secrets!)."""
     tenant = state.tenants.get(tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Unknown tenant")
@@ -295,6 +343,7 @@ async def get_settings(tenant_id: str = "acme") -> dict[str, Any]:
             "retryMaxAttempts": int(os.environ.get("RETRY_MAX_ATTEMPTS", "3")),
             "databaseBackend": "sqlite (local durable); postgresql migration ready",
             "dbPath": str(state.db_path.name),
+            "prodAuthEnforced": os.environ.get("ENVIRONMENT", "dev").lower() == "prod",
             "secretExposure": "REDACTED — credentials never exposed via API",
         },
         "externalBackendReadiness": {
@@ -308,7 +357,11 @@ async def get_settings(tenant_id: str = "acme") -> dict[str, Any]:
 
 
 @app.patch("/settings")
-async def update_settings(req: UpdateSettingsRequest) -> dict[str, Any]:
+async def update_settings(
+    req: UpdateSettingsRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _verify_bearer_if_required(authorization)
     tenant = state.tenants.get(req.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Unknown tenant")
@@ -319,7 +372,8 @@ async def update_settings(req: UpdateSettingsRequest) -> dict[str, Any]:
         updates["environment"] = req.environment
     updated = tenant.model_copy(update=updates)
     state.tenants[req.tenant_id] = updated
-    state.audit.record(tenant_id=req.tenant_id, event_type="settings_updated", actor_id="admin", details=updates)
+    state.store.save_tenant(updated)
+    state.audit.record(tenant_id=req.tenant_id, event_type="settings_updated", actor_id="admin", details={k: str(v) for k, v in updates.items()})
     state.flush_new_audit()
     return await get_settings(req.tenant_id)
 
@@ -327,7 +381,7 @@ async def update_settings(req: UpdateSettingsRequest) -> dict[str, Any]:
 @app.get("/dashboard")
 async def dashboard(tenant_id: str = "acme") -> dict[str, Any]:
     txs = state.journal.list_transactions(tenant_id=tenant_id)
-    pending_apr = [a for a in state.approvals.list_approvals(tenant_id=tenant_id) if a.status.value == "PENDING"]
+    pending_apr = state.approvals.list_approvals(tenant_id=tenant_id, status=ApprovalStatus.PENDING)
     failed = [t for t in txs if t.execution_status == TransactionStatus.FAILED]
     denials = [e for e in state.audit.list_events(tenant_id=tenant_id) if e.event_type == "policy_denied"]
     succeeded = [t for t in txs if t.execution_status in {TransactionStatus.SUCCEEDED, TransactionStatus.VERIFIED}]
@@ -352,12 +406,17 @@ async def list_tenants() -> list[dict[str, Any]]:
 
 
 @app.post("/tenants", status_code=201)
-async def create_tenant(req: CreateTenantRequest) -> dict[str, Any]:
+async def create_tenant(
+    req: CreateTenantRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _verify_bearer_if_required(authorization)
     if req.tenant_id in state.tenants:
         raise HTTPException(status_code=409, detail=f"Tenant '{req.tenant_id}' already exists")
     tenant = Tenant(tenant_id=req.tenant_id, name=req.name, environment=req.environment, execution_mode=req.execution_mode)
     state.tenants[req.tenant_id] = tenant
     state.policies[req.tenant_id] = default_enterprise_policy(req.tenant_id)
+    state.store.save_tenant(tenant)
     state.audit.record(tenant_id=req.tenant_id, event_type="tenant_created", actor_id="admin", details={"name": req.name})
     state.flush_new_audit()
     return tenant.model_dump(mode="json")
@@ -380,7 +439,31 @@ async def compile_openapi_capabilities() -> dict[str, Any]:
     compiled = compile_from_openapi(doc, connector_id="oracle_hcm_compiled")
     for cap in compiled:
         state.cap_registry.register(cap)
+        state.store.save_capability(cap)
     return {"compiled_count": len(compiled), "status": "DRAFT", "capabilities": [c.capability_id for c in compiled]}
+
+
+@app.post("/capabilities/{capability_id}/transition")
+async def transition_capability(capability_id: str, req: CapabilityTransitionRequest) -> dict[str, Any]:
+    try:
+        updated = state.cap_registry.transition(
+            capability_id,
+            req.target_status,
+            actor=req.actor_id,
+            to_environment=req.to_environment,
+            notes=req.notes,
+        )
+        state.store.save_capability(updated)
+        state.audit.record(
+            tenant_id="acme",
+            event_type="capability_transitioned",
+            actor_id=req.actor_id,
+            details={"capability_id": capability_id, "new_status": updated.lifecycle_status.value},
+        )
+        state.flush_new_audit()
+        return updated.model_dump(mode="json")
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/tools")
@@ -398,22 +481,130 @@ async def list_approvals(tenant_id: str = "acme") -> list[dict[str, Any]]:
     return [a.model_dump(mode="json") for a in state.approvals.list_approvals(tenant_id=tenant_id)]
 
 
+@app.post("/approvals/expire")
+async def expire_approvals() -> dict[str, Any]:
+    count = state.approvals.expire_overdue()
+    return {"expired_count": count}
+
+
 @app.post("/approvals/{approval_id}/approve")
-async def approve(approval_id: str, body: ApprovalDecisionRequest, tenant_id: str = "acme") -> dict[str, Any]:
+async def approve(
+    approval_id: str,
+    body: ApprovalDecisionRequest,
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _verify_bearer_if_required(authorization)
     try:
         apr = state.approvals.approve(approval_id, tenant_id=tenant_id, approver_id=body.actor_id)
-        state.audit.record(tenant_id=tenant_id, event_type="approval_granted", actor_id=body.actor_id, transaction_id=apr.transaction_id, details={"approval_id": approval_id, "status": apr.status.value})
+        state.store.save_approval(apr)
+        state.audit.record(
+            tenant_id=tenant_id,
+            event_type="approval_granted",
+            actor_id=body.actor_id,
+            transaction_id=apr.transaction_id,
+            details={"approval_id": approval_id, "status": apr.status.value},
+        )
+
+        execution_result: dict[str, Any] | None = None
+        # Resume & execute the paused transaction once fully approved!
+        if apr.transaction_id:
+            try:
+                state.journal.update(
+                    apr.transaction_id,
+                    tenant_id=tenant_id,
+                    execution_status=TransactionStatus.APPROVED,
+                    approval_status=apr.status.value,
+                )
+                state.store.save_transaction(state.journal.get(apr.transaction_id, tenant_id=tenant_id))
+            except KeyError:
+                pass
+
+        if body.auto_execute and apr.is_usable_for_execution() and approval_id in state.pending_actions:
+            pending = state.pending_actions.pop(approval_id)
+            state.store.delete_pending_action(approval_id)
+            tool = state.tool_registry.get(pending["tool_name"])
+            tenant = state.tenants[pending["tenant_id"]]
+            ident = _build_identity(
+                pending["tenant_id"], pending["user_id"], pending["role"], pending["employee_ref"]
+            )
+            span = TraceSpan(tenant_id=tenant.tenant_id, agent_id="approval-resume", tool=tool.name, connector=tool.connector)
+            exec_resp = await state.engine.run(
+                identity=ident,
+                tenant=tenant,
+                agent_id="approval-resume",
+                policy=state.policies[tenant.tenant_id],
+                tool=tool,
+                connection=state.connections[tool.connector],
+                arguments=pending["arguments"],
+                approval_id=approval_id,
+                mode=ExecutionMode(pending.get("mode", "LIVE")),
+                idempotency_key=pending.get("idempotency_key"),
+                resume_transaction_id=apr.transaction_id,
+            )
+            span.policy_decision = exec_resp.policy_effect.value
+            span.approval = approval_id
+            state.traces.append(span.finish(exec_resp.status.value))
+            state.store.save_transaction(state.journal.get(exec_resp.transaction_id, tenant_id=tenant.tenant_id))
+            execution_result = exec_resp.model_dump(mode="json")
+
         state.flush_new_audit()
-        return apr.model_dump(mode="json")
+        return {"approval": apr.model_dump(mode="json"), "execution": execution_result}
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/approvals/{approval_id}/deny")
-async def deny(approval_id: str, body: ApprovalDecisionRequest, tenant_id: str = "acme") -> dict[str, Any]:
+async def deny(
+    approval_id: str,
+    body: ApprovalDecisionRequest,
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _verify_bearer_if_required(authorization)
     try:
         apr = state.approvals.deny(approval_id, tenant_id=tenant_id, denier_id=body.actor_id, reason=body.reason)
+        state.store.save_approval(apr)
+        state.pending_actions.pop(approval_id, None)
+        state.store.delete_pending_action(approval_id)
+        if apr.transaction_id:
+            try:
+                tx = state.journal.update(
+                    apr.transaction_id,
+                    tenant_id=tenant_id,
+                    execution_status=TransactionStatus.CANCELLED,
+                    approval_status=ApprovalStatus.DENIED.value,
+                    error=body.reason or "Denied by approver",
+                )
+                state.store.save_transaction(tx)
+            except KeyError:
+                pass
         state.audit.record(tenant_id=tenant_id, event_type="approval_denied", actor_id=body.actor_id, transaction_id=apr.transaction_id, details={"approval_id": approval_id})
+        state.flush_new_audit()
+        return apr.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/approvals/{approval_id}/cancel")
+async def cancel_approval(approval_id: str, tenant_id: str = "acme") -> dict[str, Any]:
+    try:
+        apr = state.approvals.cancel(approval_id, tenant_id=tenant_id)
+        state.store.save_approval(apr)
+        state.pending_actions.pop(approval_id, None)
+        state.store.delete_pending_action(approval_id)
+        if apr.transaction_id:
+            try:
+                tx = state.journal.update(
+                    apr.transaction_id,
+                    tenant_id=tenant_id,
+                    execution_status=TransactionStatus.CANCELLED,
+                    approval_status=ApprovalStatus.CANCELLED.value,
+                )
+                state.store.save_transaction(tx)
+            except KeyError:
+                pass
+        state.audit.record(tenant_id=tenant_id, event_type="approval_cancelled", actor_id="user", transaction_id=apr.transaction_id, details={"approval_id": approval_id})
         state.flush_new_audit()
         return apr.model_dump(mode="json")
     except KeyError as exc:
@@ -439,6 +630,11 @@ async def verify_audit() -> dict[str, Any]:
 @app.get("/traces")
 async def list_traces() -> list[dict[str, Any]]:
     return list(reversed(state.traces[-100:]))
+
+
+@app.get("/evaluations")
+async def get_evaluations() -> dict[str, Any]:
+    return {"functional": state.last_eval, "red_team": state.last_red_team}
 
 
 @app.get("/agent/runs")
@@ -470,7 +666,11 @@ async def agent_simulate(req: PlanRequest) -> dict[str, Any]:
 
 
 @app.post("/agent/execute")
-async def agent_execute(req: ExecuteRequest) -> dict[str, Any]:
+async def agent_execute(
+    req: ExecuteRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    claims = _verify_bearer_if_required(authorization)
     tenant = state.tenants.get(req.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Unknown tenant")
@@ -478,9 +678,16 @@ async def agent_execute(req: ExecuteRequest) -> dict[str, Any]:
         tool = state.tool_registry.get(req.tool_name)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    ident = _build_identity(req.tenant_id, req.user_id, req.role, req.employee_ref)
+    ident = _build_identity(req.tenant_id, req.user_id, req.role, req.employee_ref, claims=claims)
     exec_mode = req.mode or tenant.execution_mode
     span = TraceSpan(tenant_id=req.tenant_id, agent_id="agentfabric-copilot", tool=tool.name, connector=tool.connector)
+    resume_tx = None
+    if req.approval_id:
+        try:
+            resume_tx = state.approvals.get(req.approval_id, tenant_id=req.tenant_id).transaction_id
+        except KeyError:
+            pass
+
     resp = await state.engine.run(
         identity=ident,
         tenant=tenant,
@@ -492,10 +699,28 @@ async def agent_execute(req: ExecuteRequest) -> dict[str, Any]:
         approval_id=req.approval_id,
         mode=exec_mode,
         idempotency_key=req.idempotency_key,
+        resume_transaction_id=resume_tx,
     )
     span.policy_decision = resp.policy_effect.value
     span.approval = resp.approval_id
     state.traces.append(span.finish(resp.status.value))
+
+    # Persist Approval & pending action payload so clicking Approve resumes & executes automatically!
+    if resp.status == TransactionStatus.APPROVAL_REQUIRED and resp.approval_id:
+        apr = state.approvals.get(resp.approval_id, tenant_id=req.tenant_id)
+        state.store.save_approval(apr)
+        pending_payload = {
+            "tenant_id": req.tenant_id,
+            "user_id": ident.user_id,
+            "role": next(iter(ident.roles), "employee"),
+            "employee_ref": ident.employee_ref or "",
+            "tool_name": req.tool_name,
+            "arguments": req.arguments,
+            "mode": exec_mode.value,
+            "idempotency_key": req.idempotency_key,
+        }
+        state.pending_actions[resp.approval_id] = pending_payload
+        state.store.save_pending_action(resp.approval_id, req.tenant_id, pending_payload)
 
     tx = state.journal.get(resp.transaction_id, tenant_id=req.tenant_id)
     state.store.save_transaction(tx)
@@ -513,18 +738,19 @@ async def run_evals() -> dict[str, Any]:
     ]
     known = {t.name for t in state.tool_registry.list_callable_tools()}
     state.last_eval = run_functional_eval(cases, known_tools=known)
+    state.store.save_evaluation(f"eval-{uuid.uuid4().hex[:8]}", "functional", state.last_eval, datetime.now(timezone.utc).isoformat())
     return state.last_eval
 
 
 @app.post("/evals/red-team")
 async def run_red_team() -> dict[str, Any]:
     state.last_red_team = run_red_team_suite()
+    state.store.save_evaluation(f"rt-{uuid.uuid4().hex[:8]}", "red_team", state.last_red_team, datetime.now(timezone.utc).isoformat())
     return state.last_red_team
 
 
 @app.post("/demo/onboarding")
 async def run_rahul_onboarding_demo() -> dict[str, Any]:
-    """Optional automated onboarding workflow test (Oracle HCM + ServiceNow)."""
     tenant = state.tenants["acme"]
     mgr = _build_identity("acme", "priya.nair", "manager", "100010")
     policy = state.policies["acme"]
@@ -544,7 +770,7 @@ async def run_rahul_onboarding_demo() -> dict[str, Any]:
     executed_steps.append(r_gate.model_dump(mode="json"))
     state.approvals.approve(r_gate.approval_id, tenant_id="acme", approver_id="priya.nair")  # type: ignore[arg-type]
     state.audit.record(tenant_id="acme", event_type="approval_granted", actor_id="priya.nair", transaction_id=r_gate.transaction_id, correlation_id=corr, details={"approval_id": r_gate.approval_id})
-    r_snow = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.connections["servicenow"], arguments=snow_args, approval_id=r_gate.approval_id, correlation_id=corr, idempotency_key=f"{corr}-laptop")
+    r_snow = await state.engine.run(identity=mgr, tenant=tenant, agent_id="onboarding-agent", policy=policy, tool=tools["create_incident"], connection=state.connections["servicenow"], arguments=snow_args, approval_id=r_gate.approval_id, correlation_id=corr, idempotency_key=f"{corr}-laptop", resume_transaction_id=r_gate.transaction_id)
     executed_steps.append(r_snow.model_dump(mode="json"))
     state.flush_new_audit()
     ok, err = state.audit.verify_chain()

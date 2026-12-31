@@ -74,9 +74,10 @@ class ExecutionEngine:
         mode: ExecutionMode = ExecutionMode.LIVE,
         correlation_id: str | None = None,
         idempotency_key: str | None = None,
+        resume_transaction_id: str | None = None,
     ) -> ExecutionResponse:
         corr = correlation_id or f"corr-{uuid.uuid4().hex[:12]}"
-        tx_id = f"tx-{uuid.uuid4().hex[:12]}"
+        tx_id = resume_transaction_id or f"tx-{uuid.uuid4().hex[:12]}"
         input_hash = compute_input_hash(arguments)
 
         # 1. Risk Assessment
@@ -100,24 +101,46 @@ class ExecutionEngine:
             details={"tool": tool.name, "effect": decision.effect, "risk": risk.risk_level, "rule": decision.matched_rule_id},
         )
 
-        # 3. Record durable transaction
-        tx = self.journal.create(
-            Transaction(
-                transaction_id=tx_id,
-                tenant_id=tenant.tenant_id,
-                user_id=identity.user_id,
-                agent_id=agent_id,
-                action=tool.name,
-                connector=tool.connector,
-                input_hash=input_hash,
-                policy_result=decision.effect.value,
-                risk_level=risk.risk_level,
-                execution_status=TransactionStatus.PENDING,
-                execution_mode=mode,
-                correlation_id=corr,
-                idempotency_key=idempotency_key,
+        # 3. Record durable transaction (or reuse existing APPROVAL_REQUIRED tx when resuming!)
+        if resume_transaction_id:
+            try:
+                tx = self.journal.get(tx_id, tenant_id=tenant.tenant_id)
+            except KeyError:
+                tx = self.journal.create(
+                    Transaction(
+                        transaction_id=tx_id,
+                        tenant_id=tenant.tenant_id,
+                        user_id=identity.user_id,
+                        agent_id=agent_id,
+                        action=tool.name,
+                        connector=tool.connector,
+                        input_hash=input_hash,
+                        policy_result=decision.effect.value,
+                        risk_level=risk.risk_level,
+                        execution_status=TransactionStatus.PENDING,
+                        execution_mode=mode,
+                        correlation_id=corr,
+                        idempotency_key=idempotency_key,
+                    )
+                )
+        else:
+            tx = self.journal.create(
+                Transaction(
+                    transaction_id=tx_id,
+                    tenant_id=tenant.tenant_id,
+                    user_id=identity.user_id,
+                    agent_id=agent_id,
+                    action=tool.name,
+                    connector=tool.connector,
+                    input_hash=input_hash,
+                    policy_result=decision.effect.value,
+                    risk_level=risk.risk_level,
+                    execution_status=TransactionStatus.PENDING,
+                    execution_mode=mode,
+                    correlation_id=corr,
+                    idempotency_key=idempotency_key,
+                )
             )
-        )
 
         # 4. Handle DENY
         if decision.effect == PolicyEffect.DENY:
