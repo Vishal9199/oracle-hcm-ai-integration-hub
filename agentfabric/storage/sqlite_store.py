@@ -8,7 +8,20 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
-from agentfabric.domain import Approval, AuditEvent, Capability, Connection, Policy, Tenant, Transaction
+from agentfabric.domain import (
+    AgentIdentity,
+    Approval,
+    AuditEvent,
+    Capability,
+    Connection,
+    Group,
+    ManagerRelationship,
+    Policy,
+    Role,
+    Tenant,
+    Transaction,
+    User,
+)
 
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS af_tenants (
@@ -58,6 +71,40 @@ CREATE TABLE IF NOT EXISTS af_evaluations (
     eval_type TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS af_users (
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_af_users_tenant_email ON af_users(tenant_id, email);
+CREATE TABLE IF NOT EXISTS af_roles (
+    tenant_id TEXT NOT NULL,
+    role_code TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, role_code)
+);
+CREATE TABLE IF NOT EXISTS af_groups (
+    tenant_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS af_manager_relationships (
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    manager_user_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, user_id, manager_user_id)
+);
+CREATE TABLE IF NOT EXISTS af_agent_identities (
+    tenant_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, agent_id)
 );
 """
 
@@ -208,3 +255,120 @@ class SQLiteControlPlaneStore:
                 (eval_type,),
             ).fetchone()
         return json.loads(row[0]) if row else None
+
+    # --- Tenant-scoped Identity, Role, Group, Manager Hierarchy & Agent persistence ---
+
+    def save_user(self, user: User) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_users (tenant_id, user_id, email, status, payload_json) VALUES (?, ?, ?, ?, ?)",
+                (user.tenant_id, user.user_id, user.email.lower(), user.status.value, user.model_dump_json()),
+            )
+            conn.commit()
+
+    def get_user(self, tenant_id: str, user_id: str) -> User | None:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM af_users WHERE tenant_id = ? AND user_id = ?",
+                (tenant_id, user_id),
+            ).fetchone()
+        return User.model_validate_json(row[0]) if row else None
+
+    def get_user_by_email(self, tenant_id: str, email: str) -> User | None:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM af_users WHERE tenant_id = ? AND email = ?",
+                (tenant_id, email.lower()),
+            ).fetchone()
+        return User.model_validate_json(row[0]) if row else None
+
+    def load_users(self, tenant_id: str | None = None) -> list[User]:
+        with sqlite3.connect(self.db_path) as conn:
+            if tenant_id:
+                rows = conn.execute(
+                    "SELECT payload_json FROM af_users WHERE tenant_id = ? ORDER BY email ASC",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT payload_json FROM af_users ORDER BY tenant_id, email ASC").fetchall()
+        return [User.model_validate_json(r[0]) for r in rows]
+
+    def delete_user(self, tenant_id: str, user_id: str) -> bool:
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM af_users WHERE tenant_id = ? AND user_id = ?", (tenant_id, user_id))
+            conn.execute("DELETE FROM af_manager_relationships WHERE tenant_id = ? AND (user_id = ? OR manager_user_id = ?)", (tenant_id, user_id, user_id))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def save_role(self, role: Role) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_roles (tenant_id, role_code, payload_json) VALUES (?, ?, ?)",
+                (role.tenant_id, role.role_code.upper(), role.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_roles(self, tenant_id: str) -> list[Role]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM af_roles WHERE tenant_id = ? ORDER BY role_code ASC",
+                (tenant_id,),
+            ).fetchall()
+        return [Role.model_validate_json(r[0]) for r in rows]
+
+    def save_group(self, group: Group) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_groups (tenant_id, group_id, payload_json) VALUES (?, ?, ?)",
+                (group.tenant_id, group.group_id, group.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_groups(self, tenant_id: str) -> list[Group]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM af_groups WHERE tenant_id = ? ORDER BY group_id ASC",
+                (tenant_id,),
+            ).fetchall()
+        return [Group.model_validate_json(r[0]) for r in rows]
+
+    def save_manager_relationship(self, rel: ManagerRelationship) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_manager_relationships (tenant_id, user_id, manager_user_id, payload_json) VALUES (?, ?, ?, ?)",
+                (rel.tenant_id, rel.user_id, rel.manager_user_id, rel.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_manager_relationships(self, tenant_id: str) -> list[ManagerRelationship]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM af_manager_relationships WHERE tenant_id = ?",
+                (tenant_id,),
+            ).fetchall()
+        return [ManagerRelationship.model_validate_json(r[0]) for r in rows]
+
+    def delete_manager_relationship(self, tenant_id: str, user_id: str, manager_user_id: str) -> bool:
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute(
+                "DELETE FROM af_manager_relationships WHERE tenant_id = ? AND user_id = ? AND manager_user_id = ?",
+                (tenant_id, user_id, manager_user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def save_agent_identity(self, agent: AgentIdentity) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO af_agent_identities (tenant_id, agent_id, payload_json) VALUES (?, ?, ?)",
+                (agent.tenant_id, agent.agent_id, agent.model_dump_json()),
+            )
+            conn.commit()
+
+    def load_agent_identities(self, tenant_id: str) -> list[AgentIdentity]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM af_agent_identities WHERE tenant_id = ? ORDER BY agent_id ASC",
+                (tenant_id,),
+            ).fetchall()
+        return [AgentIdentity.model_validate_json(r[0]) for r in rows]

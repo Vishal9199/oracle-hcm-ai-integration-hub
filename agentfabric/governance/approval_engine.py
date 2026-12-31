@@ -2,7 +2,26 @@
 
 import uuid
 from datetime import datetime, timedelta
-from agentfabric.domain import Approval, ApprovalStatus, ApprovalType, utc_now
+from agentfabric.domain import (
+    Approval,
+    ApprovalStatus,
+    ApprovalType,
+    IdentityContext,
+    RoleCode,
+    utc_now,
+)
+
+# Approval types that require an INDEPENDENT identity (requester != approver)
+INDEPENDENT_APPROVAL_TYPES: frozenset[ApprovalType] = frozenset({
+    ApprovalType.MANAGER_APPROVAL,
+    ApprovalType.HR_APPROVAL,
+    ApprovalType.DUAL_APPROVAL,
+    ApprovalType.ADMIN_APPROVAL,
+})
+
+
+class SeparationOfDutiesError(ValueError):
+    """Raised when a requester attempts to self-approve or an unauthorized identity approves."""
 
 
 class ApprovalEngine:
@@ -47,7 +66,14 @@ class ApprovalEngine:
         return apr
 
     def approve(
-        self, approval_id: str, *, tenant_id: str, approver_id: str, now: datetime | None = None
+        self,
+        approval_id: str,
+        *,
+        tenant_id: str,
+        approver_id: str,
+        approver_ctx: IdentityContext | None = None,
+        manager_graph: object | None = None,
+        now: datetime | None = None,
     ) -> Approval:
         ref = now or utc_now()
         apr = self.get(approval_id, tenant_id=tenant_id)
@@ -57,9 +83,32 @@ class ApprovalEngine:
             raise ValueError("Cannot approve an expired approval request")
         if apr.status in {ApprovalStatus.DENIED, ApprovalStatus.CANCELLED, ApprovalStatus.EXPIRED}:
             raise ValueError(f"Cannot approve request in status '{apr.status}'")
+
+        effective_approver_id = approver_ctx.user_id if approver_ctx is not None else approver_id
+
+        # Separation of Duties (SoD): requester can NEVER self-approve independent actions
+        if apr.approval_type in INDEPENDENT_APPROVAL_TYPES and effective_approver_id == apr.requested_by:
+            raise SeparationOfDutiesError(
+                f"Separation of duties violation: requester '{apr.requested_by}' cannot approve "
+                f"their own {apr.approval_type.value} request '{approval_id}'."
+            )
+
+        # Optional verified IdentityContext authorization for the approver
+        if approver_ctx is not None:
+            if not approver_ctx.is_active():
+                raise SeparationOfDutiesError(
+                    f"Approver '{approver_ctx.user_id}' is not active (status={approver_ctx.user_status.value})"
+                )
+            if approver_ctx.tenant_id != apr.tenant_id:
+                raise SeparationOfDutiesError("Cross-tenant approval denied")
+            self._verify_approver_authority(apr, approver_ctx, manager_graph)
+
         approvers = list(apr.approved_by)
-        if approver_id not in approvers:
-            approvers.append(approver_id)
+        if effective_approver_id in approvers:
+            raise SeparationOfDutiesError(
+                f"Approver '{effective_approver_id}' has already approved '{approval_id}'"
+            )
+        approvers.append(effective_approver_id)
         new_status = (
             ApprovalStatus.APPROVED if len(approvers) >= apr.approvers_required else ApprovalStatus.PENDING
         )
@@ -72,6 +121,43 @@ class ApprovalEngine:
         )
         self._approvals[approval_id] = updated
         return updated
+
+    @staticmethod
+    def _verify_approver_authority(
+        apr: Approval, ctx: IdentityContext, manager_graph: object | None
+    ) -> None:
+        if apr.approval_type == ApprovalType.USER_CONFIRMATION:
+            if ctx.user_id != apr.requested_by and not ctx.has_any_role(RoleCode.HR_ADMIN, RoleCode.TENANT_ADMIN):
+                raise SeparationOfDutiesError("Only the requester or tenant/HR admin may confirm this action")
+            return
+        if apr.approval_type == ApprovalType.HR_APPROVAL:
+            if not ctx.has_role(RoleCode.HR_ADMIN):
+                raise SeparationOfDutiesError("HR_APPROVAL requires HR_ADMIN role")
+            return
+        if apr.approval_type == ApprovalType.ADMIN_APPROVAL:
+            if not ctx.has_any_role(RoleCode.TENANT_ADMIN, RoleCode.HR_ADMIN):
+                raise SeparationOfDutiesError("ADMIN_APPROVAL requires TENANT_ADMIN or HR_ADMIN role")
+            return
+        if apr.approval_type == ApprovalType.MANAGER_APPROVAL:
+            if not ctx.has_any_role(RoleCode.MANAGER, RoleCode.DIRECTOR, RoleCode.HR_ADMIN):
+                raise SeparationOfDutiesError("MANAGER_APPROVAL requires MANAGER, DIRECTOR, or HR_ADMIN role")
+            if manager_graph is not None and not ctx.has_role(RoleCode.HR_ADMIN):
+                allow_indirect = ctx.has_role(RoleCode.DIRECTOR)
+                can_access = getattr(manager_graph, "can_access_user", None)
+                if callable(can_access) and not can_access(
+                    apr.tenant_id, ctx.user_id, apr.requested_by, allow_indirect=allow_indirect
+                ):
+                    raise SeparationOfDutiesError(
+                        f"Approver '{ctx.user_id}' does not manage requester '{apr.requested_by}'"
+                    )
+            return
+        if apr.approval_type == ApprovalType.DUAL_APPROVAL:
+            if not ctx.has_any_role(
+                RoleCode.MANAGER, RoleCode.DIRECTOR, RoleCode.HR_ADMIN, RoleCode.TENANT_ADMIN
+            ):
+                raise SeparationOfDutiesError(
+                    "DUAL_APPROVAL requires authorized manager, director, HR admin, or tenant admin"
+                )
 
     def deny(self, approval_id: str, *, tenant_id: str, denier_id: str, reason: str = "") -> Approval:
         apr = self.get(approval_id, tenant_id=tenant_id)

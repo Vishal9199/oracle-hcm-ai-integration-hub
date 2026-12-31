@@ -7,13 +7,13 @@
 ---
 
 ## 1. Snapshot
-- **Flagship Product:** **AgentFabric — Enterprise AI Action & Integration Control Plane**
+- **Flagship Product:** **AgentFabric v2 — Enterprise AI Action & Integration Control Plane**
 - **Tagline:** *"Connect. Govern. Approve. Execute. Audit."*
 - **First Vertical / Preserved Foundation:** **Oracle HCM AI Integration Hub** (MCP-enabled Oracle HCM integration using enterprise API orchestration)
 - **Target Roles:** **Oracle HCM API & MCP Integration Consultant**, **Forward Deployed Engineer (FDE)**, and **Enterprise AI / Agent Platform Architect**
-- **GitHub Repository:** `https://github.com/Vishal9199/oracle-hcm-ai-integration-hub` (branch `main`, latest commit `d7d8c7c`)
+- **GitHub Repository:** `https://github.com/Vishal9199/oracle-hcm-ai-integration-hub` (branch `main`, latest baseline **AgentFabric v2**, `68 / 68` pytest passing)
 - **Runtime Model:** **No Docker** — runs natively in a single Python `>=3.12` virtual environment (`.venv`; tested on **Python 3.14.4** on Windows PowerShell 5.1)
-- **Latest Verified Test Status:** **48 / 48 pytest PASSED** across 4 suites (`scripts/run-tests.ps1`)
+- **Latest Verified Test Status:** **68 / 68 pytest PASSED** across 4 suites (`scripts/run-tests.ps1`: `mock-hcm-api`: 11, `integration-service`: 11, `mcp-server`: 5, `agentfabric`: 41)
 - **Why It Is Non-Trivial:** It is **not** a chatbot or toy CRUD app. It is a governed, multi-tenant enterprise AI execution platform built via a **strangler-fig** evolution:
   - Preserves the full 3-layer Oracle HCM MCP hub (`:8001`–`:8004`)
   - Adds a connector-agnostic **AgentFabric Control Plane (`:8010`)** where **no AI agent can bypass Policy, Risk, Human Approval, Verification, or Audit** before touching an enterprise system.
@@ -34,6 +34,8 @@
 | `0943f6a` | Added live `/settings`, durable SQLite hydration on startup, `POST /tenants`, `GET /traces`, `GET /health?deep=true`, Live Action Runner tab |
 | `573debc` | Fixed **11 strict-audit bugs**: `Approve → Auto-Execute` resuming exact same `transaction_id`, full SQLite persistence for tenants/capabilities/approvals/pending_actions/evaluations, XSS escaping (`esc()`), `ENVIRONMENT=prod` Bearer JWT enforcement, capability promotion API + UI, live `describe()` |
 | `d7d8c7c` | **End-to-end Multi-Tenant Isolation**: per-tenant `af_connections` & `af_policies` SQLite tables, strict `403` fail-closed isolation (`get_tenant_connection`), tenant-scoped traces/runs/approvals/transactions/audit/policies/settings, Console Active Tenant switcher, dedicated multi-tenant isolation test |
+| `343f5d0` | Updated master brief (`PROJECT_OVERVIEW_FOR_CHATGPT.md`) |
+| **AgentFabric v2 (Identity & Governance)** | **ADR-002** (`docs/adr/ADR-002-tenant-user-identity-model.md`) + `User`/`Role`/`Group`/`ManagerRelationship`/`AgentIdentity`/`ServiceIdentity`/`IdentityContext` domain, provider-agnostic `GenericOIDCProvider` (Entra ID / Okta / OCI IAM / Auth0) + dev-only `LocalDemoAuthProvider` blocked in `prod`, tenant-scoped SQLite identity tables + `002_identity_rls.sql` (PostgreSQL RLS), cycle-safe `ManagerGraph`, 5-layer `AuthorizationEngine`, `PlanValidator`, `ApprovalEngine` Separation of Duties (`requester != approver`), `/auth/demo-session`, `/me`, `/tenant/users`, `/tenant/org-hierarchy`, `/employee/dashboard`, `/manager/dashboard`, `/agent/review`, 5-tier `DataClassification` redaction, `SecretProvider` ABC, Role-Aware Console Portal, and `docs/production-readiness.md` (**68 / 68 tests passing**) |
 
 ---
 
@@ -285,13 +287,13 @@ Oracle HCM AI Integration Hub/
 ---
 
 ## 10. Honest Production Gaps (Never Overclaim!)
-
-1. **Identity/SSO-derived `tenant_id`:** Today `tenant_id` is passed via query/body parameter (with Bearer JWT enforcement when `ENVIRONMENT=prod`). Before external SaaS onboarding, `tenant_id` **must** come from a verified corporate OIDC/SSO JWT claim.
-2. **Per-tenant Secret Vault:** `Connection.secret_ref` is stored as metadata only; live Oracle credentials currently resolve from the shared local `.env` rather than per-tenant AWS Secrets Manager / Azure Key Vault / OCI Vault lookups.
-3. **Database-Level Isolation:** Active local store is SQLite with application-layer filtering. Production SaaS requires PostgreSQL with **Row-Level Security (RLS)** or schema-per-tenant (migration blueprint exists in `001_initial_postgres.sql`).
-4. **Per-Tenant Audit Chains:** The SHA-256 hash chain is currently verified globally across all tenants; production SaaS typically maintains independent per-tenant chains for customer-verifiable exports.
+See the full status matrix in `docs/production-readiness.md` (`Implemented` / `Prototype` / `Blueprint` / `Not tested`):
+1. **Live Enterprise IdP Not Yet Connected:** `GenericOIDCProvider` (RS256/JWKS, Entra/Okta/OCI IAM/Auth0 presets) is unit-tested, while local dev uses `LocalDemoAuthProvider` (blocked in `ENVIRONMENT=prod`). Some legacy v1 endpoints still accept optional dev context when no Bearer token is provided.
+2. **Per-Tenant Secret Vault Blueprints:** `SecretProvider` ABC + `LocalEnvironmentSecretProvider` work locally; `AzureKeyVaultProvider` / `AWSSecretsManagerProvider` / `OCIVaultProvider` intentionally raise `NotImplementedError` until wired to live Vault SDKs.
+3. **Database-Level Isolation Blueprint:** Active local store is SQLite with composite `(tenant_id, ...)` PKs and app-layer filtering. Production SaaS requires live PostgreSQL executing `001_initial_postgres.sql` + `002_identity_rls.sql` (**Row-Level Security**).
+4. **Per-Tenant Audit Chains:** The SHA-256 hash chain is currently verified globally across all tenants; production SaaS should split into independent per-tenant chains exported to immutable WORM storage.
 5. **Untested Live External Systems:** Live **ServiceNow**, live **OIC Gen 3** (`ORCHESTRATION_MODE=oic`), live **PostgreSQL**, live **Redis**, and live **Fusion `POST /absences` (`confirmed=true`)** (mandatory DFF/reason codes vary per tenant) have **not** yet been executed against real instances.
-6. **Auth Hardening for Prod:** Dev pod testing used **Basic Auth** by explicit choice; production requires OAuth 2.0 (`oauth_jwt_assertion`) + secret rotation + rate limiting + mTLS/HA + React/TypeScript build if scaling the console beyond the single-file UI.
+6. **Auth & Platform Hardening for Prod:** Dev pod testing used **Basic Auth** by explicit choice; production requires OAuth 2.0 (`oauth_jwt_assertion`), secret rotation, API Gateway rate limiting, mTLS, HA/backups/DR, and migrating the single-file Console to a React/TypeScript SPA with PKCE.
 7. **README Screenshots:** Image placeholders (`docs/images/*.png`) are still ready to capture.
 
 ---

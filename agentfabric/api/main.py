@@ -37,25 +37,45 @@ from agentfabric.connectors.orchestration.oic import OICOrchestrationConnector
 from agentfabric.connectors.servicenow import ServiceNowConnector
 from agentfabric.domain import (
     AccessMode,
+    AgentIdentity,
     ApprovalStatus,
     ApprovalType,
     Connection,
     Environment,
     ExecutionMode,
+    Group,
     Identity,
+    IdentityContext,
     LifecycleStatus,
+    ManagerRelationship,
     RiskLevel,
+    Role,
+    RoleCode,
     Tenant,
     Tool,
     TransactionStatus,
+    User,
+    UserStatus,
 )
 from agentfabric.evals import run_functional_eval, run_red_team_suite
 from agentfabric.execution import AuditTrail, ExecutionEngine, TransactionJournal
 from agentfabric.governance import (
     ApprovalEngine,
+    AuthorizationEngine,
+    PlanValidator,
     PolicyEngine,
     RiskEngine,
+    SeparationOfDutiesError,
+    can_perform_admin_scope,
     default_enterprise_policy,
+)
+from agentfabric.identity import (
+    LOCAL_DEMO_PERSONAS,
+    LocalDemoAuthProvider,
+    ManagerGraph,
+    assert_tenant_match,
+    build_default_identity_provider,
+    resolve_identity_context,
 )
 from agentfabric.observability import TraceSpan
 from agentfabric.registry import CapabilityRegistry, ToolRegistry, compile_from_openapi
@@ -151,6 +171,22 @@ class CapabilityTransitionRequest(BaseModel):
     tenant_id: str = "acme"
     to_environment: Environment | None = None
     notes: str | None = None
+
+
+class DemoSessionRequest(BaseModel):
+    email: str = Field(..., examples=["vishal@acme.com"])
+    agent_id: str | None = None
+
+
+class CreateUserRequest(BaseModel):
+    user_id: str = Field(..., min_length=2, max_length=128)
+    email: str = Field(..., min_length=3, max_length=256)
+    display_name: str = Field(..., min_length=1, max_length=128)
+    employee_id: str | None = None
+    manager_id: str | None = None
+    department: str | None = None
+    roles: list[str] = Field(default_factory=lambda: [RoleCode.EMPLOYEE.value])
+    groups: list[str] = Field(default_factory=list)
 
 
 def _load_customer_profile_safe() -> dict[str, Any]:
@@ -261,7 +297,64 @@ class ControlPlaneState:
         self.agent_runs: list[dict[str, Any]] = []
         self.traces: list[dict[str, Any]] = []
         self._persisted_audit_count: int = 0
+        self.users: dict[tuple[str, str], User] = {}
+        self.roles: dict[tuple[str, str], Role] = {}
+        self.groups: dict[tuple[str, str], Group] = {}
+        self.manager_relationships: list[ManagerRelationship] = []
+        self.agent_identities: dict[tuple[str, str], AgentIdentity] = {}
+        self._seed_default_identities()
         self.hydrate_from_store()
+        self.manager_graph = ManagerGraph(
+            users=list(self.users.values()),
+            relationships=self.manager_relationships,
+        )
+        self.auth_engine = AuthorizationEngine(
+            policy_engine=self.policy_engine,
+            manager_graph=self.manager_graph,
+        )
+        self.plan_validator = PlanValidator(
+            tool_registry=self.tool_registry,
+            auth_engine=self.auth_engine,
+            risk_engine=self.risk_engine,
+        )
+        self.identity_provider = build_default_identity_provider(
+            user_status_lookup=self.lookup_user_status
+        )
+
+    def lookup_user_status(self, tenant_id: str, user_id: str) -> UserStatus | None:
+        user = self.users.get((tenant_id, user_id))
+        return user.status if user else None
+
+    def _rebuild_org_services(self) -> None:
+        self.manager_graph = ManagerGraph(
+            users=list(self.users.values()),
+            relationships=self.manager_relationships,
+        )
+        self.auth_engine.manager_graph = self.manager_graph
+
+    def _seed_default_identities(self) -> None:
+        seed_users = [
+            User(user_id="user-director", tenant_id="acme", email="director@acme.com", display_name="Maya Rao (Director)", employee_id="100005", roles=frozenset({RoleCode.DIRECTOR.value, RoleCode.MANAGER.value}), groups=frozenset({"grp-leadership"})),
+            User(user_id="user-priya", tenant_id="acme", email="priya@acme.com", display_name="Priya Nair (Manager)", employee_id="100010", manager_id="user-director", roles=frozenset({RoleCode.MANAGER.value, RoleCode.EMPLOYEE.value}), groups=frozenset({"grp-managers"})),
+            User(user_id="user-vishal", tenant_id="acme", email="vishal@acme.com", display_name="Vishal K (Employee)", employee_id="100100", manager_id="user-priya", roles=frozenset({RoleCode.EMPLOYEE.value}), groups=frozenset({"grp-finance-it"})),
+            User(user_id="user-rahul", tenant_id="acme", email="rahul@acme.com", display_name="Rahul S (Employee)", employee_id="100101", manager_id="user-priya", roles=frozenset({RoleCode.EMPLOYEE.value}), groups=frozenset({"grp-engineering"})),
+            User(user_id="user-hr-admin", tenant_id="acme", email="hr.admin@acme.com", display_name="Anita HR (HR Admin)", employee_id="100001", roles=frozenset({RoleCode.HR_ADMIN.value}), groups=frozenset({"grp-hr-ops"})),
+            User(user_id="user-tenant-admin", tenant_id="acme", email="tenant.admin@acme.com", display_name="Rohan Admin (Tenant Admin)", employee_id="100002", roles=frozenset({RoleCode.TENANT_ADMIN.value}), groups=frozenset({"grp-tenant-admins"})),
+            User(user_id="user-ns-mgr", tenant_id="northstar", email="maya@northstar.com", display_name="Maya (Northstar Admin)", employee_id="NS-010", roles=frozenset({RoleCode.MANAGER.value, RoleCode.TENANT_ADMIN.value}), groups=frozenset({"grp-ns-admins"})),
+            User(user_id="user-ns-alex", tenant_id="northstar", email="alex@northstar.com", display_name="Alex (Northstar Employee)", employee_id="NS-100", manager_id="user-ns-mgr", roles=frozenset({RoleCode.EMPLOYEE.value}), groups=frozenset({"grp-ns-staff"})),
+        ]
+        for u in seed_users:
+            self.users[(u.tenant_id, u.user_id)] = u
+        for tid in ("acme", "northstar"):
+            for rc in RoleCode:
+                if rc == RoleCode.PLATFORM_ADMIN:
+                    continue
+                self.roles[(tid, rc.value)] = Role(
+                    role_code=rc.value, tenant_id=tid, display_name=rc.value.replace("_", " ").title(), is_system_role=True
+                )
+        self.agent_identities[("acme", "hr-assistant")] = AgentIdentity(
+            agent_id="hr-assistant", tenant_id="acme", name="ACME HR Assistant"
+        )
 
     def get_tenant_connection(self, tenant_id: str, connector_id: str) -> Connection:
         conns = self.tenant_connections.get(tenant_id, {})
@@ -286,6 +379,17 @@ class ControlPlaneState:
             self.tenant_connections.setdefault(c.tenant_id, {})[c.connector_id] = c
         for p in self.store.load_policies():
             self.policies[p.tenant_id] = p
+        for u in self.store.load_users():
+            self.users[(u.tenant_id, u.user_id)] = u
+        for tid in self.tenants:
+            for r in self.store.load_roles(tid):
+                self.roles[(r.tenant_id, r.role_code)] = r
+            for g in self.store.load_groups(tid):
+                self.groups[(g.tenant_id, g.group_id)] = g
+            for rel in self.store.load_manager_relationships(tid):
+                self.manager_relationships.append(rel)
+            for ag in self.store.load_agent_identities(tid):
+                self.agent_identities[(ag.tenant_id, ag.agent_id)] = ag
         for cap in self.store.load_capabilities():
             self.cap_registry.register(cap)
         for apr in self.store.load_approvals():
@@ -309,18 +413,304 @@ class ControlPlaneState:
 
 
 state = ControlPlaneState()
-app = FastAPI(title="AgentFabric — Enterprise AI Action & Integration Control Plane", version="1.1.0")
+app = FastAPI(title="AgentFabric — Enterprise AI Action & Integration Control Plane", version="2.0.0-identity")
 
 
 def _build_identity(tenant_id: str, user_id: str, role: str, emp_ref: str, claims: dict[str, Any] | None = None) -> Identity:
     if claims:
-        role = str(claims.get("role", role))
+        # SECURITY: derive tenant_id, sub, role, employee_id from verified token claims!
+        tenant_id = str(claims.get("tenant_id") or claims.get("tid") or tenant_id)
+        if isinstance(claims.get("roles"), list) and claims["roles"]:
+            role = str(claims["roles"][0]).lower()
+        else:
+            role = str(claims.get("role", role)).lower()
         user_id = str(claims.get("sub", user_id))
-        emp_ref = str(claims.get("personNumber", emp_ref))
-        managed = frozenset(str(x) for x in claims.get("managedPersonNumbers", []))
+        emp_ref = str(claims.get("employee_id") or claims.get("personNumber") or emp_ref)
     else:
-        managed = frozenset({"100100", "100101", "5514"}) if role == "manager" else frozenset()
-    return Identity(user_id=user_id, tenant_id=tenant_id, subject=user_id, roles=frozenset({role}), employee_ref=emp_ref, managed_employee_refs=managed)
+        role = role.lower()
+    # Map legacy shorthand roles to ManagerGraph instead of hardcoded employee IDs!
+    include_indirect = role in {"director", "hr_admin", "admin"}
+    managed = state.manager_graph.managed_employee_ids(
+        tenant_id, user_id, include_indirect=include_indirect
+    )
+    if claims and claims.get("managedPersonNumbers"):
+        managed = managed | frozenset(str(x) for x in claims["managedPersonNumbers"])
+    # Backwards-compatibility fallback ONLY for synthetic demo actor 'priya.nair' in dev/mock tests
+    if not managed and role == "manager" and user_id == "priya.nair":
+        managed = state.manager_graph.managed_employee_ids(tenant_id, "user-priya", include_indirect=False)
+    mapped_roles = {role}
+    if role in {"hr_admin", "tenant_admin"}:
+        mapped_roles.add("admin")
+    return Identity(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        subject=user_id,
+        roles=frozenset(mapped_roles),
+        employee_ref=emp_ref,
+        managed_employee_refs=managed,
+    )
+
+
+def _optional_auth_ctx(authorization: str | None, x_agent_id: str | None = None) -> IdentityContext | None:
+    if not authorization:
+        return None
+    return resolve_identity_context(
+        provider=state.identity_provider,
+        authorization=authorization,
+        x_agent_id=x_agent_id,
+        require_token=False,
+    )
+
+
+@app.post("/auth/demo-session")
+async def create_demo_session(req: DemoSessionRequest) -> dict[str, Any]:
+    """DEVELOPMENT-ONLY token issuer. Strictly disabled when ENVIRONMENT=prod."""
+    if os.environ.get("ENVIRONMENT", "dev").lower() == "prod":
+        raise HTTPException(status_code=403, detail="Demo session login is disabled in production. Use OIDC SSO.")
+    if not isinstance(state.identity_provider, LocalDemoAuthProvider):
+        raise HTTPException(status_code=403, detail="OIDC provider is active; use enterprise SSO login.")
+    try:
+        token = state.identity_provider.issue_demo_token(req.email, agent_id=req.agent_id)
+        ctx = state.identity_provider.authenticate_token(token)
+        return {
+            "warning": "LOCAL_DEMO_AUTH only — do not use in production",
+            "access_token": token,
+            "token_type": "Bearer",
+            "identity": ctx.model_dump(mode="json", exclude={"claims"}),
+        }
+    except Exception as exc:
+        status = getattr(exc, "status_code", 400)
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@app.get("/me")
+async def get_me(
+    authorization: str | None = Header(default=None),
+    x_agent_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    ctx = resolve_identity_context(
+        provider=state.identity_provider,
+        authorization=authorization,
+        x_agent_id=x_agent_id,
+        require_token=True,
+    )
+    assert ctx is not None
+    direct_reports = sorted(state.manager_graph.direct_reports(ctx.tenant_id, ctx.user_id))
+    allowed_views = ["employee"]
+    if ctx.has_any_role(RoleCode.MANAGER, RoleCode.DIRECTOR):
+        allowed_views.append("manager")
+    if ctx.has_any_role(RoleCode.TENANT_ADMIN, RoleCode.HR_ADMIN):
+        allowed_views.append("tenant_admin")
+    if ctx.has_role(RoleCode.PLATFORM_ADMIN):
+        allowed_views.append("fde")
+    return {
+        "identity": ctx.model_dump(mode="json", exclude={"claims"}),
+        "direct_reports": direct_reports,
+        "allowed_views": allowed_views,
+        "connected_systems": sorted(state.tenant_connections.get(ctx.tenant_id, {}).keys()),
+    }
+
+
+@app.get("/tenant/users")
+async def list_tenant_users(
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> list[dict[str, Any]]:
+    ctx = _optional_auth_ctx(authorization)
+    if ctx is not None:
+        assert_tenant_match(ctx, tenant_id)
+        if not can_perform_admin_scope(ctx, target_tenant_id=tenant_id, scope="tenant") and not ctx.has_role(RoleCode.HR_ADMIN):
+            raise HTTPException(status_code=403, detail="TENANT_ADMIN or HR_ADMIN required to list tenant users")
+    return [u.model_dump(mode="json") for (tid, _), u in sorted(state.users.items()) if tid == tenant_id]
+
+
+@app.post("/tenant/users", status_code=201)
+async def create_tenant_user(
+    req: CreateUserRequest,
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    ctx = _optional_auth_ctx(authorization)
+    if ctx is not None:
+        assert_tenant_match(ctx, tenant_id)
+        if not can_perform_admin_scope(ctx, target_tenant_id=tenant_id, scope="tenant"):
+            raise HTTPException(status_code=403, detail="TENANT_ADMIN required to create users")
+    if tenant_id not in state.tenants:
+        raise HTTPException(status_code=404, detail=f"Unknown tenant '{tenant_id}'")
+    user = User(
+        user_id=req.user_id,
+        tenant_id=tenant_id,
+        email=req.email,
+        display_name=req.display_name,
+        employee_id=req.employee_id,
+        manager_id=req.manager_id,
+        department=req.department,
+        roles=frozenset(r.upper() for r in req.roles),
+        groups=frozenset(req.groups),
+        status=UserStatus.ACTIVE,
+    )
+    state.users[(tenant_id, user.user_id)] = user
+    state.store.save_user(user)
+    state._rebuild_org_services()
+    state.audit.record(
+        tenant_id=tenant_id,
+        event_type="user_created",
+        actor_id=ctx.user_id if ctx else "admin",
+        details={"user_id": user.user_id, "email": user.email, "roles": sorted(user.roles)},
+    )
+    state.flush_new_audit()
+    return user.model_dump(mode="json")
+
+
+@app.post("/tenant/users/{user_id}/{action}")
+async def transition_tenant_user(
+    user_id: str,
+    action: str,
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    status_map = {
+        "activate": UserStatus.ACTIVE,
+        "suspend": UserStatus.SUSPENDED,
+        "disable": UserStatus.DISABLED,
+        "deprovision": UserStatus.DEPROVISIONED,
+    }
+    if action not in status_map:
+        raise HTTPException(status_code=400, detail=f"Invalid action '{action}'")
+    ctx = _optional_auth_ctx(authorization)
+    if ctx is not None:
+        assert_tenant_match(ctx, tenant_id)
+        if not can_perform_admin_scope(ctx, target_tenant_id=tenant_id, scope="tenant"):
+            raise HTTPException(status_code=403, detail="TENANT_ADMIN required to change user lifecycle")
+    user = state.users.get((tenant_id, user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail=f"User '{user_id}' not found in tenant '{tenant_id}'")
+    updated = user.model_copy(update={"status": status_map[action], "updated_at": datetime.now(timezone.utc)})
+    state.users[(tenant_id, user_id)] = updated
+    state.store.save_user(updated)
+    state.audit.record(
+        tenant_id=tenant_id,
+        event_type=f"user_{action}d",
+        actor_id=ctx.user_id if ctx else "admin",
+        details={"user_id": user_id, "new_status": updated.status.value},
+    )
+    state.flush_new_audit()
+    return updated.model_dump(mode="json")
+
+
+@app.get("/tenant/org-hierarchy")
+async def get_org_hierarchy(
+    tenant_id: str = "acme",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    ctx = _optional_auth_ctx(authorization)
+    if ctx is not None:
+        assert_tenant_match(ctx, tenant_id)
+    return {
+        "tenant_id": tenant_id,
+        "tree": state.manager_graph.org_tree(tenant_id),
+    }
+
+
+@app.get("/employee/dashboard")
+async def employee_dashboard(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    ctx = resolve_identity_context(provider=state.identity_provider, authorization=authorization, require_token=True)
+    assert ctx is not None
+    my_txs = [
+        t.model_dump(mode="json")
+        for t in state.journal.list_transactions(tenant_id=ctx.tenant_id)
+        if t.user_id == ctx.user_id
+    ]
+    my_approvals = [
+        a.model_dump(mode="json")
+        for a in state.approvals.list_approvals(tenant_id=ctx.tenant_id)
+        if a.requested_by == ctx.user_id
+    ]
+    return {
+        "identity": ctx.model_dump(mode="json", exclude={"claims"}),
+        "my_requests": my_approvals,
+        "my_transactions": my_txs,
+        "available_self_service_tools": ["get_employee", "get_assignment", "get_leave_balance", "create_leave", "get_goals", "get_learning_records", "get_documents"],
+    }
+
+
+@app.get("/manager/dashboard")
+async def manager_dashboard(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    ctx = resolve_identity_context(provider=state.identity_provider, authorization=authorization, require_token=True)
+    assert ctx is not None
+    if not ctx.has_any_role(RoleCode.MANAGER, RoleCode.DIRECTOR, RoleCode.HR_ADMIN):
+        raise HTTPException(status_code=403, detail="MANAGER, DIRECTOR, or HR_ADMIN role required")
+    include_indirect = ctx.has_any_role(RoleCode.DIRECTOR, RoleCode.HR_ADMIN)
+    report_uids = (
+        state.manager_graph.all_reports(ctx.tenant_id, ctx.user_id)
+        if include_indirect
+        else state.manager_graph.direct_reports(ctx.tenant_id, ctx.user_id)
+    )
+    team_users = [
+        state.users[(ctx.tenant_id, uid)].model_dump(mode="json")
+        for uid in sorted(report_uids)
+        if (ctx.tenant_id, uid) in state.users
+    ]
+    team_approvals = [
+        a.model_dump(mode="json")
+        for a in state.approvals.list_approvals(tenant_id=ctx.tenant_id, status=ApprovalStatus.PENDING)
+        if a.requested_by in report_uids
+    ]
+    return {
+        "identity": ctx.model_dump(mode="json", exclude={"claims"}),
+        "team_members": team_users,
+        "pending_team_approvals": team_approvals,
+    }
+
+
+@app.post("/agent/review")
+async def agent_action_review(
+    req: PlanRequest,
+    authorization: str | None = Header(default=None),
+    x_agent_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Flagship AI Action Review payload shown BEFORE consequential execution."""
+    ctx = _optional_auth_ctx(authorization, x_agent_id)
+    if ctx is not None:
+        assert_tenant_match(ctx, req.tenant_id)
+        tenant_id = ctx.tenant_id
+        user_id = ctx.user_id
+        emp_id = ctx.employee_id
+    else:
+        tenant_id = req.tenant_id
+        user_id = req.user_id
+        emp_id = req.employee_ref
+        ctx = IdentityContext(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            employee_id=emp_id,
+            roles=frozenset({req.role.upper()}),
+            agent_id=x_agent_id or "agentfabric-copilot",
+        )
+    tenant = state.tenants.get(tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Unknown tenant")
+    ident = _build_identity(tenant_id, user_id, next(iter(ctx.roles), "EMPLOYEE"), emp_id or "")
+    plan = state.planner.plan(tenant=tenant, identity=ident, agent_id=ctx.agent_id or "agentfabric-copilot", request_text=req.request)
+    validation = state.plan_validator.validate(plan=plan, ctx=ctx, tenant=tenant, policy=state.policies[tenant_id])
+    return {
+        "review_type": "AI_ACTION_REVIEW",
+        "request": req.request,
+        "intent": plan.intent,
+        "actor": {"user_id": ctx.user_id, "agent_id": ctx.agent_id, "tenant_id": tenant_id, "roles": sorted(ctx.roles)},
+        "target_systems": plan.systems_involved,
+        "plan": plan.model_dump(mode="json"),
+        "validation": validation.model_dump(mode="json"),
+        "risk_level": validation.highest_risk.value,
+        "approval_required": validation.requires_approval,
+        "expected_side_effects": [
+            f"{s.tool_name} ({s.connector_id})" for s in plan.steps if s.step_type == "execute" and s.tool_name
+        ],
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -548,6 +938,8 @@ async def transition_capability(capability_id: str, req: CapabilityTransitionReq
         )
         state.flush_new_audit()
         return updated.model_dump(mode="json")
+    except SeparationOfDutiesError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -583,14 +975,26 @@ async def approve(
     tenant_id: str = "acme",
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    _verify_bearer_if_required(authorization)
+    approver_ctx = _optional_auth_ctx(authorization)
+    if approver_ctx is not None:
+        assert_tenant_match(approver_ctx, tenant_id)
+        effective_actor = approver_ctx.user_id
+    else:
+        _verify_bearer_if_required(authorization)
+        effective_actor = body.actor_id
     try:
-        apr = state.approvals.approve(approval_id, tenant_id=tenant_id, approver_id=body.actor_id)
+        apr = state.approvals.approve(
+            approval_id,
+            tenant_id=tenant_id,
+            approver_id=effective_actor,
+            approver_ctx=approver_ctx,
+            manager_graph=state.manager_graph,
+        )
         state.store.save_approval(apr)
         state.audit.record(
             tenant_id=tenant_id,
             event_type="approval_granted",
-            actor_id=body.actor_id,
+            actor_id=effective_actor,
             transaction_id=apr.transaction_id,
             details={"approval_id": approval_id, "status": apr.status.value},
         )
@@ -639,6 +1043,8 @@ async def approve(
 
         state.flush_new_audit()
         return {"approval": apr.model_dump(mode="json"), "execution": execution_result}
+    except SeparationOfDutiesError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

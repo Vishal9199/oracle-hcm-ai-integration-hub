@@ -54,34 +54,100 @@
   <header>
     <h2 id="page-title">Dashboard</h2>
     <div class="actions">
+      <select id="persona-select" title="Sign in as Demo Persona (LOCAL_DEMO_AUTH only)" onchange="switchPersona()">
+        <option value="">Operator View (no persona)</option>
+        <option value="vishal@acme.com">vishal@acme.com (EMPLOYEE · acme)</option>
+        <option value="priya@acme.com">priya@acme.com (MANAGER · acme)</option>
+        <option value="director@acme.com">director@acme.com (DIRECTOR · acme)</option>
+        <option value="hr.admin@acme.com">hr.admin@acme.com (HR_ADMIN · acme)</option>
+        <option value="tenant.admin@acme.com">tenant.admin@acme.com (TENANT_ADMIN · acme)</option>
+        <option value="platform.admin@agentfabric.io">platform.admin (PLATFORM_ADMIN)</option>
+        <option value="alex@northstar.com">alex@northstar.com (EMPLOYEE · northstar)</option>
+        <option value="maya@northstar.com">maya@northstar.com (TENANT_ADMIN · northstar)</option>
+      </select>
       <select id="active-tenant" title="Active Tenant Context" onchange="onTenantChange()"></select>
       <span id="mode-pill" class="badge ok">LOADING</span>
-      <button class="btn" onclick="runEvals()">Run Evals</button>
-      <button class="btn" onclick="runRedTeam()">Run Red-Team</button>
-      <button class="btn btn-primary" onclick="openExecuteTab()">Execute Live Action</button>
+      <button class="btn" onclick="loadPage('review','AI Action Review',document.getElementById('nav-review'))">Action Review</button>
+      <button class="btn btn-primary" onclick="openExecuteTab()">Execute</button>
     </div>
   </header>
+  <div id="identity-bar" style="padding:7px 24px;font-size:11.5px;background:#0b1322;border-bottom:1px solid var(--border);color:var(--muted)">Identity: Operator View (select a demo persona above to test strict role-gated UI &amp; OIDC-style Bearer token)</div>
   <section id="content"></section>
 </main>
 <script>
 const PAGES = [
-  ['dashboard','Dashboard'], ['execute','Live Action Runner'], ['tenants','Tenants'],
-  ['connectors','Connectors'], ['capabilities','Capabilities'], ['tools','Tools'],
-  ['policies','Policies'], ['approvals','Approvals'], ['transactions','Transactions'],
-  ['traces','Traces'], ['evaluations','Evaluations'], ['audit','Audit'],
-  ['health','Health'], ['settings','Settings']
+  ['dashboard','Dashboard', ['fde','tenant_admin','operator']],
+  ['emp_home','My Dashboard', ['employee','manager','tenant_admin','operator']],
+  ['mgr_home','Team Dashboard', ['manager','tenant_admin','operator']],
+  ['review','AI Action Review', ['employee','manager','tenant_admin','fde','operator']],
+  ['execute','Live Action Runner', ['fde','operator']],
+  ['users','Users & Org Tree', ['tenant_admin','operator']],
+  ['tenants','Tenants', ['fde','operator']],
+  ['connectors','Connectors', ['tenant_admin','fde','operator']],
+  ['capabilities','Capabilities', ['fde','operator']],
+  ['tools','Tools', ['fde','operator']],
+  ['policies','Policies', ['tenant_admin','fde','operator']],
+  ['approvals','Approvals', ['manager','tenant_admin','fde','operator']],
+  ['transactions','Transactions', ['employee','manager','tenant_admin','fde','operator']],
+  ['traces','Traces', ['fde','operator']],
+  ['evaluations','Evaluations', ['fde','operator']],
+  ['audit','Audit', ['tenant_admin','fde','operator']],
+  ['health','Health', ['fde','operator']],
+  ['settings','Settings', ['tenant_admin','fde','operator']]
 ];
 let currentPage = 'dashboard';
 let activeTenant = 'acme';
+let authToken = null;
+let currentIdentity = null;
+let allowedViews = ['operator'];
 const nav = document.getElementById('nav');
-PAGES.forEach(([id, label]) => {
-  const b = document.createElement('button');
-  b.id = 'nav-' + id;
-  b.className = 'nav-btn' + (id === currentPage ? ' active' : '');
-  b.textContent = label;
-  b.onclick = () => loadPage(id, label, b);
-  nav.appendChild(b);
-});
+
+function renderNav(){
+  nav.innerHTML = '';
+  PAGES.forEach(([id, label, views]) => {
+    if(!views.some(v => allowedViews.includes(v))) return;
+    const b = document.createElement('button');
+    b.id = 'nav-' + id;
+    b.className = 'nav-btn' + (id === currentPage ? ' active' : '');
+    b.textContent = label;
+    b.onclick = () => loadPage(id, label, b);
+    nav.appendChild(b);
+  });
+}
+renderNav();
+
+function authHeaders(extra){
+  const h = Object.assign({'Content-Type':'application/json'}, extra || {});
+  if(authToken) h['Authorization'] = 'Bearer ' + authToken;
+  return h;
+}
+async function switchPersona(){
+  const email = document.getElementById('persona-select').value;
+  const bar = document.getElementById('identity-bar');
+  if(!email){
+    authToken = null; currentIdentity = null; allowedViews = ['operator'];
+    bar.textContent = 'Identity: Operator View (select a demo persona above to test strict role-gated UI & Bearer token)';
+    renderNav();
+    return loadPage('dashboard','Dashboard',document.getElementById('nav-dashboard'));
+  }
+  const r = await fetch('/auth/demo-session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email, agent_id:'hr-assistant'})});
+  if(!r.ok){ alert((await r.json()).detail); return; }
+  const data = await r.json();
+  authToken = data.access_token;
+  const me = await getJson('/me');
+  currentIdentity = me.identity;
+  allowedViews = me.allowed_views || ['employee'];
+  if(me.identity.tenant_id && me.identity.tenant_id !== 'platform'){
+    activeTenant = me.identity.tenant_id;
+    const sel = document.getElementById('active-tenant');
+    if(sel) sel.value = activeTenant;
+  }
+  bar.textContent = `Who: ${me.identity.email || me.identity.user_id} | Org: ${me.identity.tenant_id} | Roles: ${(me.identity.roles||[]).join(', ')} | Agent: ${me.identity.agent_id||'none'} | Systems: ${(me.connected_systems||[]).join(', ')||'none'} | Auth: ${me.identity.authentication_method}`;
+  renderNav();
+  const target = allowedViews.includes('fde') ? 'dashboard' : (allowedViews.includes('tenant_admin') ? 'users' : (allowedViews.includes('manager') ? 'mgr_home' : 'emp_home'));
+  const entry = PAGES.find(p => p[0] === target);
+  loadPage(target, entry[1], document.getElementById('nav-' + target));
+}
 
 async function refreshTenantSwitcher(){
   const tenants = await getJson('/tenants');
@@ -103,7 +169,7 @@ function esc(val){
   const s = (val === null || val === undefined) ? '—' : (typeof val === 'object' ? JSON.stringify(val) : String(val));
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
-async function getJson(url){ const r = await fetch(url); return r.json(); }
+async function getJson(url){ const r = await fetch(url, {headers: authToken ? {'Authorization':'Bearer '+authToken} : {}}); return r.json(); }
 function renderTable(rows, cols, extraColFn){
   if(!rows || !rows.length) return '<div class="panel">No records yet.</div>';
   const head = cols.map(c => `<th>${esc(c)}</th>`).join('') + (extraColFn ? '<th>Actions</th>' : '');
@@ -125,7 +191,45 @@ async function loadPage(id, label, btn){
   if(btn) btn.classList.add('active');
   document.getElementById('page-title').textContent = label + `  —  [${activeTenant}]`;
   const el = document.getElementById('content');
-  if(id === 'dashboard'){
+  if(id === 'emp_home'){
+    if(!authToken){ el.innerHTML = '<div class="panel">Select an employee demo persona (e.g. <b>vishal@acme.com</b>) in the top header to load your personal dashboard.</div>'; return; }
+    const d = await getJson('/employee/dashboard');
+    el.innerHTML = `<div class="panel"><h3>My Profile &amp; Self-Service</h3><pre>${esc(JSON.stringify(d.identity, null, 2))}</pre></div>` +
+      `<h3>My Requests</h3>` + renderTable(d.my_requests, ['approval_id','approval_type','status','requested_at','expires_at']) +
+      `<h3>My Transactions</h3>` + renderTable(d.my_transactions, ['transaction_id','action','execution_status','risk_level','correlation_id']);
+  } else if(id === 'mgr_home'){
+    if(!authToken){ el.innerHTML = '<div class="panel">Select a manager demo persona (e.g. <b>priya@acme.com</b>) in the top header to view your team dashboard.</div>'; return; }
+    const d = await getJson('/manager/dashboard');
+    if(d.detail){ el.innerHTML = `<div class="panel err">${esc(d.detail)}</div>`; return; }
+    el.innerHTML = `<h3>My Team (${esc((d.team_members||[]).length)} reports)</h3>` + renderTable(d.team_members, ['user_id','display_name','email','employee_id','roles','status']) +
+      `<h3>Pending Team Approvals</h3>` + renderTable(d.pending_team_approvals, ['approval_id','requested_by','approval_type','status','expires_at'], r =>
+        `<button class="btn btn-ok" onclick="decideApr('${esc(r.approval_id)}','approve')">Approve</button> <button class="btn btn-err" onclick="decideApr('${esc(r.approval_id)}','deny')">Deny</button>`
+      );
+  } else if(id === 'review'){
+    el.innerHTML = `<div class="panel"><h3>AI Action Review (Before Consequential Execution)</h3>
+      <div class="row">
+        <input id="rv-req" value="Apply annual leave from 2027-01-05 to 2027-01-06" style="width:420px" />
+        <button class="btn btn-primary" onclick="runActionReview()">Preview Action Review</button>
+      </div>
+      <pre id="rv-out">Click Preview Action Review to inspect Intent, Actor/Agent, Plan, Validation, Risk, Approval &amp; Side Effects.</pre>
+    </div>`;
+  } else if(id === 'users'){
+    const users = await getJson(`/tenant/users?${tq()}`);
+    const tree = await getJson(`/tenant/org-hierarchy?${tq()}`);
+    el.innerHTML = `<div class="panel"><h3>Create User in Tenant '${esc(activeTenant)}'</h3><div class="row">
+      <input id="u-id" placeholder="user_id" style="width:120px" />
+      <input id="u-email" placeholder="email" style="width:180px" />
+      <input id="u-name" placeholder="Display Name" style="width:160px" />
+      <input id="u-emp" placeholder="employee_id" style="width:110px" />
+      <input id="u-mgr" placeholder="manager_id (opt)" style="width:120px" />
+      <select id="u-role"><option>EMPLOYEE</option><option>MANAGER</option><option>DIRECTOR</option><option>HR_ADMIN</option><option>TENANT_ADMIN</option></select>
+      <button class="btn btn-primary" onclick="addUser()">Create User</button>
+    </div></div>` + renderTable(Array.isArray(users)?users:[], ['user_id','display_name','email','employee_id','manager_id','roles','status'], r =>
+      r.status === 'ACTIVE'
+        ? `<button class="btn btn-err" onclick="userLifecycle('${esc(r.user_id)}','suspend')">Suspend</button>`
+        : `<button class="btn btn-ok" onclick="userLifecycle('${esc(r.user_id)}','activate')">Activate</button>`
+    ) + `<div class="panel"><h3>Organization Manager Hierarchy</h3><pre>${esc(JSON.stringify(tree.tree || tree, null, 2))}</pre></div>`;
+  } else if(id === 'dashboard'){
     const d = await getJson(`/dashboard?${tq()}`);
     el.innerHTML = `<div class="grid">
       <div class="kpi"><div class="lbl">Active Mode</div><div class="val">${esc((d.hcm_mode||'').toUpperCase())}</div></div>
@@ -249,8 +353,34 @@ async function runLiveAction(){
   });
   document.getElementById('ex-out').textContent = JSON.stringify(await res.json(), null, 2);
 }
+async function runActionReview(){
+  const reqText = document.getElementById('rv-req').value.trim();
+  const r = await fetch('/agent/review', {
+    method:'POST', headers: authHeaders(),
+    body: JSON.stringify({tenant_id: activeTenant, request: reqText})
+  });
+  document.getElementById('rv-out').textContent = JSON.stringify(await r.json(), null, 2);
+}
+async function addUser(){
+  const body = {
+    user_id: document.getElementById('u-id').value.trim(),
+    email: document.getElementById('u-email').value.trim(),
+    display_name: document.getElementById('u-name').value.trim(),
+    employee_id: document.getElementById('u-emp').value.trim() || null,
+    manager_id: document.getElementById('u-mgr').value.trim() || null,
+    roles: [document.getElementById('u-role').value]
+  };
+  const r = await fetch(`/tenant/users?${tq()}`, {method:'POST', headers: authHeaders(), body: JSON.stringify(body)});
+  if(!r.ok) alert((await r.json()).detail);
+  loadPage('users','Users & Org Tree');
+}
+async function userLifecycle(uid, action){
+  const r = await fetch(`/tenant/users/${encodeURIComponent(uid)}/${action}?${tq()}`, {method:'POST', headers: authHeaders()});
+  if(!r.ok) alert((await r.json()).detail);
+  loadPage('users','Users & Org Tree');
+}
 async function decideApr(id, action){
-  const r = await fetch(`/approvals/${encodeURIComponent(id)}/${action}?${tq()}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({actor_id:'hr.admin', auto_execute:true})});
+  const r = await fetch(`/approvals/${encodeURIComponent(id)}/${action}?${tq()}`, {method:'POST', headers: authHeaders(), body: JSON.stringify({actor_id: currentIdentity ? currentIdentity.user_id : 'hr.admin', auto_execute:true})});
   const data = await r.json();
   await loadPage('approvals','Approvals');
   const box = document.getElementById('apr-result');
